@@ -719,6 +719,7 @@ class GaugeSeverityTests(unittest.TestCase):
         normalized = layout.normalize_tile(tile)
         self.assertEqual(normalized["severity"], {"green": 0, "yellow": 50, "red": 80})
         self.assertEqual(normalized["entity_id"], "sensor.waste")
+        self.assertEqual(normalized["gauge_style"], "poop")
         self.assertNotIn("severity", layout.normalize_tile({"type": "gauge", "severity": {"blue": 1}}))
         entity = {"type": "entity", "entity_id": "switch.lamp"}
         self.assertIs(layout.normalize_tile(entity), entity)
@@ -739,6 +740,8 @@ class GaugeSeverityRenderTests(unittest.TestCase):
         tile = {
             "id": "t1", "type": "gauge", "entity_id": "sensor.waste", "row": 0, "col": 0,
             "min": 0, "max": 100, "severity": {"green": 0, "yellow": 50, "red": 80},
+            # Explicit arc: this fixture's entity id would otherwise select the poop fill.
+            "gauge_style": "arc",
         }
         tile.update(extra)
         return tile
@@ -812,7 +815,8 @@ class GaugeSeverityRenderTests(unittest.TestCase):
         self.assertEqual(max(ids), base + layout.GAUGE_NEEDLE_BACKING_ID_OFFSET)
         tiles = [
             {"id": f"t{i}", "type": "gauge", "entity_id": "sensor.waste",
-             "row": 0, "col": 0, "severity": {"green": 0, "yellow": 50, "red": 80}}
+             "row": 0, "col": 0, "severity": {"green": 0, "yellow": 50, "red": 80},
+             "gauge_style": "arc"}
             for i in range(layout.MAX_TILES_PER_PAGE)
         ]
         full = layout.render_tile_page(
@@ -825,6 +829,7 @@ class GaugeSeverityRenderTests(unittest.TestCase):
         render = self._render({
             "id": "t1", "type": "gauge", "entity_id": "sensor.waste", "row": 0, "col": 0,
             "min": 0, "max": 18, "severity": {"red": 0, "yellow": 3, "green": 10},
+            "gauge_style": "arc",
         })
         arcs = [o for o in render.objects if o.get("obj") == "arc"]
         self.assertEqual([a["line_color"] for a in arcs], [
@@ -854,7 +859,7 @@ class GaugeSeverityRenderTests(unittest.TestCase):
     def test_missing_severity_keeps_the_single_arc(self):
         render = self._render({
             "id": "t1", "type": "gauge", "entity_id": "sensor.waste", "row": 0, "col": 0,
-            "min": 0, "max": 100,
+            "min": 0, "max": 100, "gauge_style": "arc",
         })
         arcs = [o for o in render.objects if o.get("obj") == "arc"]
         self.assertEqual(len(arcs), 1)
@@ -906,13 +911,192 @@ class GaugeSeverityRenderTests(unittest.TestCase):
     def test_live_update_plain_gauge_still_publishes_arc_val(self):
         render = self._render({
             "id": "t1", "type": "gauge", "entity_id": "sensor.waste", "row": 0, "col": 0,
-            "min": 0, "max": 100,
+            "min": 0, "max": 100, "gauge_style": "arc",
         })
         target = render.gauge_map["sensor.waste"][0]
         updates = dict(layout.gauge_live_updates(target, fake_state("72", unit_of_measurement="%")))
         self.assertEqual(float(updates[f"p2b{target.arc_id}.val"]), 72)
         self.assertEqual(updates[f"p2b{target.label_id}.text"], "72%")
         self.assertFalse(any(key.endswith(".points") for key in updates))
+
+
+class PoopGaugeTests(unittest.TestCase):
+    def setUp(self):
+        self.states = {
+            "sensor.zander_waste": fake_state("72", friendly_name="Zander Litter", unit_of_measurement="%"),
+            "sensor.temp": fake_state("72", friendly_name="Hall Temp", unit_of_measurement="°F"),
+        }
+
+    def lookup(self, entity_id):
+        return self.states.get(entity_id)
+
+    def _render(self, tile, columns=3, rows=2):
+        page = {"columns": columns, "rows": rows, "tiles": [tile]}
+        return layout.render_tile_page(2, page, self.lookup, layout.option_page_allocator(50))
+
+    def _litter(self, **extra):
+        tile = {
+            "id": "litter", "type": "gauge", "entity_id": "sensor.zander_waste",
+            "row": 0, "col": 0, "min": 0, "max": 100,
+        }
+        tile.update(extra)
+        return tile
+
+    def test_litter_entity_uses_poop_without_renaming_it(self):
+        normalized = layout.normalize_tile(self._litter())
+        self.assertEqual(normalized["entity_id"], "sensor.zander_waste")
+        self.assertEqual(normalized["gauge_style"], "poop")
+        render = self._render(self._litter())
+        for obj in render.objects:
+            json.dumps(obj)
+        self.assertNotIn("arc", {o.get("obj") for o in render.objects})
+        images = [o for o in render.objects if o.get("obj") == "img"]
+        self.assertEqual(len(images), 2)
+        grey, brown = images
+        self.assertIn("color=grey", grey["src"])
+        self.assertIn("color=brown", brown["src"])
+        self.assertEqual(grey["auto_size"], 0)
+        self.assertEqual(grey["zoom"], 256)
+        self.assertEqual(brown["w"], grey["w"])
+        self.assertLess(brown["h"], grey["h"])
+        self.assertEqual(brown["y"], grey["y"] + (grey["h"] - brown["h"]))
+        self.assertEqual(brown["offset_y"], -(grey["h"] - brown["h"]))
+        self.assertFalse(brown["hidden"])
+        label = next(o for o in render.objects if o.get("id") == layout.tile_base_id(0) + layout.POOP_VALUE_ID_OFFSET)
+        self.assertEqual(label["text"], "72%")
+        self.assertEqual(label["text_font"], layout.BATTERY_PCT_FONT)
+        card = next(o for o in render.objects if o.get("id") == layout.tile_base_id(0) + 1)
+        # 72 is in the default yellow band (50 inclusive up to 75).
+        self.assertEqual(card["bg_color"], layout.GAUGE_SEVERITY_COLORS["yellow"])
+        self.assertEqual(label["text_color"], layout.POOP_LEVEL_TEXT)
+        self.assertGreaterEqual(grey["x"], card["x"])
+        self.assertLessEqual(grey["x"] + grey["w"], card["x"] + card["w"])
+        self.assertGreaterEqual(grey["y"], card["y"])
+        self.assertLessEqual(grey["y"] + grey["h"], card["y"] + card["h"])
+        self.assertLessEqual(label["y"] + label["h"], grey["y"])
+
+    def test_explicit_arc_on_a_litter_entity_stays_an_arc(self):
+        render = self._render(self._litter(gauge_style="arc"))
+        self.assertTrue(any(o.get("obj") == "arc" for o in render.objects))
+        self.assertFalse(any(o.get("obj") == "img" for o in render.objects))
+
+    def test_explicit_poop_style_on_any_gauge(self):
+        render = self._render({
+            "id": "t1", "type": "gauge", "entity_id": "sensor.temp", "row": 0, "col": 0,
+            "min": 0, "max": 100, "gauge_style": "poop",
+        })
+        self.assertIn("sensor.temp", render.gauge_map)
+        self.assertTrue(render.gauge_map["sensor.temp"][0].poop_size)
+
+    def test_objects_stay_inside_the_tile_id_budget(self):
+        render = self._render(self._litter())
+        base = layout.tile_base_id(0)
+        ids = [o["id"] for o in render.objects]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue(all(base <= i <= base + layout.TILE_ID_BUDGET - 1 for i in ids))
+        self.assertLessEqual(max(ids), base + layout.POOP_VALUE_ID_OFFSET)
+        self.assertLess(max(ids), base + layout.GAUGE_NEEDLE_BACKING_ID_OFFSET)
+
+    def test_default_thresholds_are_red_from_75_yellow_from_50(self):
+        self.assertEqual(layout.POOP_DEFAULT_RED_PCT, 75)
+        self.assertEqual(layout.POOP_DEFAULT_YELLOW_PCT, 50)
+        neutral = layout.DARK_PALETTE["tile_bg"]
+        def color(state):
+            return layout.poop_background_color(state, 0, 100, None, neutral)[0]
+        self.assertEqual(color(fake_state("49")), layout.GAUGE_SEVERITY_COLORS["green"])
+        self.assertEqual(color(fake_state("50")), layout.GAUGE_SEVERITY_COLORS["yellow"])
+        self.assertEqual(color(fake_state("74")), layout.GAUGE_SEVERITY_COLORS["yellow"])
+        self.assertEqual(color(fake_state("75")), layout.GAUGE_SEVERITY_COLORS["red"])
+        self.assertEqual(color(fake_state("100")), layout.GAUGE_SEVERITY_COLORS["red"])
+        self.assertEqual(color(fake_state("0")), layout.GAUGE_SEVERITY_COLORS["green"])
+        self.assertEqual(color(fake_state("unavailable")), neutral)
+
+    def test_configured_severity_overrides_the_default_thresholds(self):
+        # The severity-gauge example for a waste drawer is yellow from 50, red from 80.
+        severity = {"green": 0, "yellow": 50, "red": 80}
+        neutral = layout.DARK_PALETTE["tile_bg"]
+        def color(state):
+            return layout.poop_background_color(state, 0, 100, severity, neutral)[0]
+        self.assertEqual(color(fake_state("49")), layout.GAUGE_SEVERITY_COLORS["green"])
+        self.assertEqual(color(fake_state("72")), layout.GAUGE_SEVERITY_COLORS["yellow"])
+        self.assertEqual(color(fake_state("79")), layout.GAUGE_SEVERITY_COLORS["yellow"])
+        self.assertEqual(color(fake_state("80")), layout.GAUGE_SEVERITY_COLORS["red"])
+
+    def test_live_update_moves_the_fill_and_the_background(self):
+        render = self._render(self._litter())
+        target = render.gauge_map["sensor.zander_waste"][0]
+        low = dict(layout.gauge_live_updates(target, fake_state("40", unit_of_measurement="%")))
+        high = dict(layout.gauge_live_updates(target, fake_state("90", unit_of_measurement="%")))
+        prefix = f"p2b{target.brown_id}"
+        self.assertEqual(low[f"p2b{target.label_id}.text"], "40%")
+        self.assertEqual(high[f"p2b{target.label_id}.text"], "90%")
+        self.assertNotEqual(low[f"{prefix}.h"], high[f"{prefix}.h"])
+        self.assertNotEqual(low[f"{prefix}.offset_y"], high[f"{prefix}.offset_y"])
+        self.assertEqual(low[f"p2b{target.card_id}.bg_color"], layout.GAUGE_SEVERITY_COLORS["green"])
+        self.assertEqual(high[f"p2b{target.card_id}.bg_color"], layout.GAUGE_SEVERITY_COLORS["red"])
+        self.assertEqual(high[f"p2b{target.label_id}.text_color"], layout.POOP_LEVEL_TEXT)
+        self.assertEqual(high[f"p2b{target.title_id}.text_color"], layout.POOP_LEVEL_TEXT)
+        window = layout.poop_fill_window(target.poop_y, target.poop_size, 90)
+        self.assertEqual(high[prefix + ".y"], str(window["y"]))
+        self.assertEqual(high[prefix + ".h"], str(window["h"]))
+        self.assertEqual(high[prefix + ".offset_y"], str(window["offset_y"]))
+        self.assertEqual(high[prefix + ".hidden"], "0")
+        unavailable = dict(layout.gauge_live_updates(target, fake_state("unavailable")))
+        self.assertEqual(unavailable[f"p2b{target.label_id}.text"], "--")
+        self.assertEqual(unavailable[f"{prefix}.hidden"], "1")
+        self.assertEqual(unavailable[f"p2b{target.card_id}.bg_color"], layout.DARK_PALETTE["tile_bg"])
+        self.assertFalse(any(key.endswith(".points") or key.endswith(".val") for key in high))
+
+    def test_zero_percent_hides_the_brown_and_stays_green(self):
+        self.states["sensor.zander_waste"] = fake_state("0", unit_of_measurement="%")
+        render = self._render(self._litter())
+        brown = next(o for o in render.objects if o.get("id") == layout.tile_base_id(0) + layout.POOP_BROWN_ID_OFFSET)
+        self.assertTrue(brown["hidden"])
+        card = next(o for o in render.objects if o.get("id") == layout.tile_base_id(0) + 1)
+        self.assertEqual(card["bg_color"], layout.GAUGE_SEVERITY_COLORS["green"])
+
+    def test_friendly_name_litter_selects_poop_without_a_waste_entity_id(self):
+        self.states["sensor.drawer_1"] = fake_state("98", friendly_name="Cat litter drawer", unit_of_measurement="%")
+        render = self._render({
+            "id": "t1", "type": "gauge", "entity_id": "sensor.drawer_1", "row": 0, "col": 0,
+            "min": 0, "max": 100,
+        })
+        self.assertEqual(render.gauge_map["sensor.drawer_1"][0].poop_size > 0, True)
+        label = next(o for o in render.objects if o.get("text_font") == layout.BATTERY_PCT_FONT)
+        self.assertEqual(label["text"], "98%")
+        card = next(o for o in render.objects if o.get("id") == layout.tile_base_id(0) + 1)
+        self.assertEqual(card["bg_color"], layout.GAUGE_SEVERITY_COLORS["red"])
+
+    def test_png_is_a_transparent_pile_in_brown_and_grey(self):
+        import io
+        from PIL import Image
+        brown = layout.render_poop_png("brown", 80)
+        grey = layout.render_poop_png("grey", 80)
+        self.assertTrue(brown.startswith(b"\x89PNG"))
+        self.assertTrue(grey.startswith(b"\x89PNG"))
+        brown_img = Image.open(io.BytesIO(brown)).convert("RGBA")
+        grey_img = Image.open(io.BytesIO(grey)).convert("RGBA")
+        self.assertEqual(brown_img.size, (80, 80))
+
+        def rgba_pixels(img):
+            raw = img.tobytes()
+            return [raw[i:i + 4] for i in range(0, len(raw), 4)]
+
+        brown_px = rgba_pixels(brown_img)
+        grey_px = rgba_pixels(grey_img)
+        self.assertEqual([px[3] for px in brown_px], [px[3] for px in grey_px])
+        self.assertEqual(brown_px[0][3], 0)
+        # Bottom-center of the pile is opaque body color, not the face.
+        sample = 80 * 70 + 40
+        self.assertGreater(brown_px[sample][3], 200)
+        self.assertGreater(brown_px[sample][0], brown_px[sample][2] + 20)
+        self.assertGreater(grey_px[sample][3], 200)
+        self.assertLess(abs(grey_px[sample][0] - grey_px[sample][1]), 12)
+        self.assertNotEqual(brown_px[sample][:3], grey_px[sample][:3])
+        face = [px for px in brown_px if px[3] > 200 and max(px[:3]) < 80]
+        self.assertGreater(len(face), 10)
+        # Same bytes come back from the cache.
+        self.assertIs(layout.render_poop_png("brown", 80), brown)
 
 
 if __name__ == "__main__":

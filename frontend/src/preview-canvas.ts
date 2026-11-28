@@ -1,6 +1,7 @@
 import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { GaugeSeverity, PreviewTile, Selection, VisualPage, VisualTile } from "./types";
+import { resolvedGaugeStyle } from "./types";
 import { DEVICE_PX, Rect, cellFromPoint, cellRect, fitsAt, occupiedCells, spanRect } from "./grid";
 
 // Same colors and sweep as layout.py's severity gauge (HA success / warning / error).
@@ -49,6 +50,60 @@ function severityGradient(bands: SeverityBand[], min: number, max: number): stri
   }
   if (cursor < 360) stops.push(`transparent ${cursor}deg 360deg`);
   return `conic-gradient(from ${GAUGE_CSS_FROM}deg, ${stops.join(", ")})`;
+}
+
+const POOP_BROWN = "#A56B3A";
+const POOP_GREY = "#6B7280";
+const POOP_FACE = "#2A1A10";
+const POOP_LEVEL_TEXT = "#111827";
+
+function rangePercent(state: string | null, min: number, max: number): number | null {
+  if (state == null || state === "" || state === "unknown" || state === "unavailable") return null;
+  const raw = Number(state);
+  if (Number.isNaN(raw)) return null;
+  const span = max - min;
+  if (!(span > 0)) return 0;
+  const frac = Math.min(1, Math.max(0, (raw - min) / span));
+  return Math.round(frac * 100);
+}
+
+function poopLevelColor(
+  raw: number,
+  pct: number,
+  severity: GaugeSeverity | undefined,
+  min: number,
+  max: number,
+): string | null {
+  const bands = severityBands(severity, min, max);
+  if (!bands.length) {
+    if (pct >= 75) return SEVERITY_COLORS.red;
+    if (pct >= 50) return SEVERITY_COLORS.yellow;
+    return SEVERITY_COLORS.green;
+  }
+  for (const band of bands) {
+    if (raw >= band.start && (raw < band.end || (raw === max && band.end === max))) return band.color;
+  }
+  return null;
+}
+
+function poopSvg(fill: string) {
+  const highlight = fill === POOP_BROWN ? "#D59B6A" : "#A7AFBA";
+  return html`
+    <svg viewBox="0 0 100 100" class="poop-svg">
+      <ellipse cx="50" cy="80" rx="44" ry="18" fill=${fill} />
+      <ellipse cx="50" cy="62" rx="36" ry="16" fill=${fill} />
+      <ellipse cx="49" cy="46" rx="25" ry="14" fill=${fill} />
+      <ellipse cx="57" cy="32" rx="21" ry="14" fill=${fill} />
+      <ellipse cx="63" cy="19" rx="13" ry="11" fill=${fill} />
+      <ellipse cx="64" cy="9" rx="8" ry="7" fill=${fill} />
+      <ellipse cx="36" cy="41" rx="6" ry="5" fill=${highlight} />
+      <ellipse cx="40" cy="47" rx="4" ry="7" fill=${POOP_FACE} />
+      <ellipse cx="58" cy="47" rx="4" ry="7" fill=${POOP_FACE} />
+      <ellipse cx="39" cy="45" rx="1.2" ry="2" fill="#ffffff" />
+      <ellipse cx="57" cy="45" rx="1.2" ry="2" fill="#ffffff" />
+      <path d="M42 56 Q49 66 60 56" fill="none" stroke=${POOP_FACE} stroke-width="2.5" stroke-linecap="round" />
+    </svg>
+  `;
 }
 
 function needleRotation(value: number, min: number, max: number): number {
@@ -268,6 +323,18 @@ export class Dash480PreviewCanvas extends LitElement {
       gaugeBands = severityBands(tile.severity, gaugeMin, gaugeMax);
       needleDeg = needleRotation(numeric ? raw : gaugeMin, gaugeMin, gaugeMax);
     }
+    const isPoop = isGauge && resolvedGaugeStyle(tile, t.friendly_name) === "poop";
+    const poopPct = isPoop ? rangePercent(t.state, gaugeMin, gaugeMax) : null;
+    const poopBg =
+      isPoop && poopPct != null
+        ? poopLevelColor(
+            Math.min(gaugeMax, Math.max(gaugeMin, Number(t.state))),
+            poopPct,
+            tile.severity,
+            gaugeMin,
+            gaugeMax,
+          )
+        : null;
     const gaugeUnit = typeof t.attributes?.["unit_of_measurement"] === "string" ? t.attributes["unit_of_measurement"] : "";
     const gaugeText =
       t.state == null || t.state === "" || t.state === "unknown" || t.state === "unavailable"
@@ -278,8 +345,8 @@ export class Dash480PreviewCanvas extends LitElement {
     const missingEntity = !tile.entity_id;
     return html`
       <div
-        class="tile ${selected ? "selected" : ""} ${dragging ? "dragging" : ""} ${missingEntity ? "missing" : ""}"
-        style="left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px;"
+        class="tile ${selected ? "selected" : ""} ${dragging ? "dragging" : ""} ${missingEntity ? "missing" : ""} ${poopBg ? "poop" : ""}"
+        style="left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px;${poopBg ? `background:${poopBg};color:${POOP_LEVEL_TEXT};` : ""}"
         @pointerdown=${(e: PointerEvent) => this._onTilePointerDown(e, t, "move")}
         @click=${(e: Event) => e.stopPropagation()}
       >
@@ -288,7 +355,17 @@ export class Dash480PreviewCanvas extends LitElement {
           : html`
               <div class="tile-label">${t.friendly_name}</div>
               ${isGauge
-                ? gaugeBands.length
+                ? isPoop
+                  ? html`
+                      <div class="poop-pct ${t.h >= 150 ? "large" : ""}">${poopPct == null ? "--" : `${poopPct}%`}</div>
+                      <div class="poop-shape">
+                        ${poopSvg(POOP_GREY)}
+                        ${poopPct != null && poopPct > 0
+                          ? html`<div class="poop-fill" style="clip-path: inset(${100 - poopPct}% 0 0 0)">${poopSvg(POOP_BROWN)}</div>`
+                          : nothing}
+                      </div>
+                    `
+                  : gaugeBands.length
                   ? html`
                       <div class="gauge-wrap">
                         <div class="gauge-face" style="background: ${severityGradient(gaugeBands, gaugeMin, gaugeMax)}"></div>
@@ -557,6 +634,38 @@ export class Dash480PreviewCanvas extends LitElement {
       margin-top: -4px;
       border-radius: 50%;
       z-index: 2;
+    }
+    .tile.poop .tile-label {
+      opacity: 1;
+    }
+    .poop-pct {
+      text-align: center;
+      font-weight: 700;
+      font-size: 22px;
+      line-height: 1;
+      letter-spacing: -0.5px;
+      color: inherit;
+    }
+    .poop-pct.large {
+      font-size: 44px;
+      letter-spacing: -1px;
+      line-height: 0.9;
+    }
+    .poop-shape {
+      position: relative;
+      width: 46%;
+      max-width: 72px;
+      margin: 2px auto 0;
+      aspect-ratio: 1;
+    }
+    .poop-svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .poop-fill {
+      position: absolute;
+      inset: 0;
     }
     .gauge-value {
       position: absolute;

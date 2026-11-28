@@ -2,6 +2,7 @@ import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type {
   CompatibleEntity,
+  GaugeStyle,
   HomeAssistant,
   GaugeSeverity,
   IconChoice,
@@ -10,6 +11,7 @@ import type {
   VisualPage,
   VisualTile,
 } from "./types";
+import { looksLikeLitterDrawer, resolvedGaugeStyle } from "./types";
 import { compatibleEntities, listIcons } from "./api";
 import { MAX_TILES_PER_PAGE, fitsAt, occupiedCells } from "./grid";
 import "./entity-select";
@@ -193,7 +195,12 @@ export class Dash480Inspector extends LitElement {
       col,
       rs: 1,
       cs: 1,
-      ...(this._addType === "gauge" ? gaugeDefaults(entity) : {}),
+      ...(this._addType === "gauge"
+        ? {
+            ...gaugeDefaults(entity),
+            gauge_style: looksLikeLitterDrawer([entity.entity_id, entity.friendly_name]) ? "poop" : "arc",
+          }
+        : {}),
     };
     this._emit("tile-added", { tile });
   }
@@ -258,6 +265,13 @@ export class Dash480Inspector extends LitElement {
     delete updated.max;
     delete updated.icon;
     delete updated.severity;
+    delete updated.gauge_style;
+    if (newType === "gauge") {
+      const name = this.hass?.states?.[tile.entity_id ?? ""]?.attributes?.friendly_name;
+      updated.gauge_style = looksLikeLitterDrawer([tile.id, tile.entity_id, typeof name === "string" ? name : undefined])
+        ? "poop"
+        : "arc";
+    }
     this._emit("tile-changed", { tile: updated });
     // Then check the kept entity against the new type's compatible list; the
     // follow-up edit re-reads the tile's *current* state so it preserves any
@@ -307,6 +321,11 @@ export class Dash480Inspector extends LitElement {
     }
     this._rangeError = "";
     this._emit("tile-changed", { tile: { ...tile, min, max } });
+  }
+
+  private _changeGaugeStyle(tile: VisualTile, style: GaugeStyle) {
+    if (style === tile.gauge_style) return;
+    this._emit("tile-changed", { tile: { ...tile, gauge_style: style } });
   }
 
   private _changeSeverity(tile: VisualTile, key: keyof GaugeSeverity, e: Event) {
@@ -373,6 +392,8 @@ export class Dash480Inspector extends LitElement {
 
   private _renderTileEditor(tile: VisualTile) {
     const occupied = occupiedCells(this.page.tiles, tile.id);
+    const stateName = tile.entity_id ? this.hass?.states?.[tile.entity_id]?.attributes?.friendly_name : undefined;
+    const gaugeStyle = resolvedGaugeStyle(tile, typeof stateName === "string" ? stateName : undefined);
     const entityCompatible =
       !tile.entity_id || this._compatible === null
         ? true
@@ -404,6 +425,16 @@ export class Dash480Inspector extends LitElement {
           : nothing}
         ` : nothing}      ${tile.type === "gauge"
         ? html`
+            <label class="field">
+              <span>Gauge style</span>
+              <select
+                @change=${(e: Event) =>
+                  this._changeGaugeStyle(tile, (e.target as HTMLSelectElement).value as GaugeStyle)}
+              >
+                <option value="arc" ?selected=${gaugeStyle === "arc"}>Standard</option>
+                <option value="poop" ?selected=${gaugeStyle === "poop"}>Poop</option>
+              </select>
+            </label>
             <div class="row2">
               <label class="field">
                 <span>Min</span>
@@ -439,9 +470,12 @@ export class Dash480Inspector extends LitElement {
                 `,
               )}
               <div class="hint">
-                Each color runs from its value up to the next, around the gauge. Leave a field blank to skip
-                it. Low-to-high (waste drawer) and high-to-low (salt level) both work. Clear all three for a
-                single-color arc.
+                ${gaugeStyle === "poop"
+                  ? html`These colors tint the tile behind the pile. Each color runs from its value up to the
+                    next. Leave all three blank for red from 75 and yellow from 50, and green below that.`
+                  : html`Each color runs from its value up to the next, around the gauge. Leave a field blank to
+                    skip it. Low-to-high (waste drawer) and high-to-low (salt level) both work. Clear all three
+                    for a single-color arc.`}
               </div>
             </div>
           `
