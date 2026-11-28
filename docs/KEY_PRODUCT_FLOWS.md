@@ -67,10 +67,10 @@ Detects any Home Assistant camera entity, rendering it as an unauthenticated PNG
 - **Test status**: **Backend-tested** — `tests/test_layout.py` (`test_camera_tile_renders_generic_image`).
 
 ## 11. Custom Battery Progress Icon
-Renders battery level sensors as graphical battery shapes (border outline, terminal cap, color thresholds, and inner progress fill) instead of a simple text percentage value.
+Renders battery level sensors with a large percentage readout (56pt, the largest Roboto Condensed size whose "100%" fits a 128px cell) and a small battery shape under it (border outline, terminal cap, color thresholds, and inner progress fill).
 - **Entry points**: `layout.py` (`_dispatch_entity_content`), `__init__.py` (`_make_battery_cb`).
 - **If it silently breaks**: Battery levels render as simple numbers, or progress bar sizes and colors do not match the percentage thresholds.
-- **Test status**: **Gap** (tested manually).
+- **Test status**: **Backend-tested** — `tests/test_layout.py` (`BatteryTileTests`).
 
 ## 12. Visual Builder Mockup & Live Preview
 Renders interactive mockups of tiles, gauges, weather icons, camera snapshots, and battery icons inside the Home Assistant dashboard visual editor.

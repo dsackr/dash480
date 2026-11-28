@@ -284,7 +284,7 @@ U.elementStyles = [], U.shadowRootOptions = { mode: "open" }, U[X("elementProper
  * Copyright 2017 Google LLC
  * SPDX-License-Identifier: BSD-3-Clause
  */
-const Z = globalThis, Ge = (t) => t, ne = Z.trustedTypes, qe = ne ? ne.createPolicy("lit-html", { createHTML: (t) => t }) : void 0, Ke = "$lit$", C = `lit$${Math.random().toFixed(9).slice(2)}$`, Qe = "?" + C, yt = `<${Qe}>`, I = document, Q = () => I.createComment(""), ee = (t) => t === null || typeof t != "object" && typeof t != "function", ke = Array.isArray, bt = (t) => ke(t) || typeof (t == null ? void 0 : t[Symbol.iterator]) == "function", ue = `[ 	
+const Z = globalThis, Ge = (t) => t, ne = Z.trustedTypes, qe = ne ? ne.createPolicy("lit-html", { createHTML: (t) => t }) : void 0, Ke = "$lit$", C = `lit$${Math.random().toFixed(9).slice(2)}$`, Qe = "?" + C, bt = `<${Qe}>`, I = document, Q = () => I.createComment(""), ee = (t) => t === null || typeof t != "object" && typeof t != "function", ke = Array.isArray, yt = (t) => ke(t) || typeof (t == null ? void 0 : t[Symbol.iterator]) == "function", ue = `[ 	
 \f\r]`, V = /<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g, Be = /-->/g, Fe = />/g, D = RegExp(`>|${ue}(?:([^\\s"'>=/]+)(${ue}*=${ue}*(?:[^ 	
 \f\r"'\`<>=]|("|')|))|$)`, "g"), We = /'/g, Ve = /"/g, et = /^(?:script|style|textarea|title)$/i, mt = (t) => (e, ...s) => ({ _$litType$: t, strings: e, values: s }), c = mt(1), j = Symbol.for("lit-noChange"), h = Symbol.for("lit-nothing"), Ye = /* @__PURE__ */ new WeakMap(), R = I.createTreeWalker(I, 129);
 function tt(t, e) {
@@ -299,7 +299,7 @@ const xt = (t, e) => {
     let d, _, p = -1, g = 0;
     for (; g < l.length && (a.lastIndex = g, _ = a.exec(l), _ !== null); ) g = a.lastIndex, a === V ? _[1] === "!--" ? a = Be : _[1] !== void 0 ? a = Fe : _[2] !== void 0 ? (et.test(_[2]) && (r = RegExp("</" + _[2], "g")), a = D) : _[3] !== void 0 && (a = D) : a === D ? _[0] === ">" ? (a = r ?? V, p = -1) : _[1] === void 0 ? p = -2 : (p = a.lastIndex - _[2].length, d = _[1], a = _[3] === void 0 ? D : _[3] === '"' ? Ve : We) : a === Ve || a === We ? a = D : a === Be || a === Fe ? a = V : (a = D, r = void 0);
     const x = a === D && t[o + 1].startsWith("/>") ? " " : "";
-    n += a === V ? l + yt : p >= 0 ? (i.push(d), l.slice(0, p) + Ke + l.slice(p) + C + x) : l + C + (p === -2 ? o : x);
+    n += a === V ? l + bt : p >= 0 ? (i.push(d), l.slice(0, p) + Ke + l.slice(p) + C + x) : l + C + (p === -2 ? o : x);
   }
   return [tt(t, n + (t[s] || "<?>") + (e === 2 ? "</svg>" : e === 3 ? "</math>" : "")), i];
 };
@@ -395,7 +395,7 @@ class se {
     return this._$AB;
   }
   _$AI(e, s = this) {
-    e = G(this, e, s), ee(e) ? e === h || e == null || e === "" ? (this._$AH !== h && this._$AR(), this._$AH = h) : e !== this._$AH && e !== j && this._(e) : e._$litType$ !== void 0 ? this.$(e) : e.nodeType !== void 0 ? this.T(e) : bt(e) ? this.k(e) : this._(e);
+    e = G(this, e, s), ee(e) ? e === h || e == null || e === "" ? (this._$AH !== h && this._$AR(), this._$AH = h) : e !== this._$AH && e !== j && this._(e) : e._$litType$ !== void 0 ? this.$(e) : e.nodeType !== void 0 ? this.T(e) : yt(e) ? this.k(e) : this._(e);
   }
   O(e) {
     return this._$AA.parentNode.insertBefore(e, this._$AB);
@@ -742,7 +742,7 @@ const Gt = (t) => w(t, { type: "dash480/panels/list" }), it = (t, e) => w(t, {
 }), Vt = (t, e) => w(t, {
   type: "dash480/preview/render",
   page_draft: e
-}), Yt = 1e4, ve = /* @__PURE__ */ new Map(), be = (t, e) => {
+}), Yt = 1e4, ve = /* @__PURE__ */ new Map(), ye = (t, e) => {
   const s = ve.get(e);
   if (s && Date.now() - s.at < Yt) return s.result;
   const i = w(t, {
@@ -998,14 +998,14 @@ let T = class extends P {
                           draggable="false"
                         />
                       ` : o ? (() => {
-      const $ = parseInt(t.state ?? "", 10) || 50, O = Math.max(0, Math.min(100, $)), lt = Math.round(O / 100 * 42), ct = O < 15 ? "#EF4444" : O < 50 ? "#F59E0B" : "#10B981";
+      const $ = parseInt(t.state ?? "", 10) || 50, O = Math.max(0, Math.min(100, $)), lt = Math.round(O / 100 * 24), ct = O < 15 ? "#EF4444" : O < 50 ? "#F59E0B" : "#10B981";
       return c`
-                            <div class="battery-preview-container" style="display: flex; align-items: center; justify-content: center; gap: 12px; height: calc(100% - 30px); margin-top: 4px;">
-                              <div class="battery-outline" style="position: relative; width: 48px; height: 24px; border: 2px solid #e2e8f0; border-radius: 4px; box-sizing: border-box; display: flex; align-items: center; padding: 1px;">
-                                <div class="battery-bar" style="width: ${lt}px; height: 100%; background-color: ${ct}; border-radius: 2px; transition: width 0.2s ease;"></div>
-                                <div class="battery-cap" style="position: absolute; right: -6px; top: 5px; width: 4px; height: 10px; background-color: #e2e8f0; border-radius: 1px;"></div>
+                            <div class="battery-preview-container">
+                              <div class="battery-text">${O}%</div>
+                              <div class="battery-outline">
+                                <div class="battery-bar" style="width: ${lt}px; background-color: ${ct};"></div>
+                                <div class="battery-cap"></div>
                               </div>
-                              <div class="battery-text" style="font-size: 20px; font-weight: bold; color: #e2e8f0;">${O}%</div>
                             </div>
                           `;
     })() : l ? c`
@@ -1108,6 +1108,46 @@ T.styles = B`
     .tile-state {
       font-size: 14px;
       margin-top: 4px;
+    }
+    .battery-preview-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: calc(100% - 18px);
+    }
+    .battery-text {
+      font-size: 44px;
+      font-weight: 700;
+      line-height: 0.9;
+      letter-spacing: -1px;
+      color: #e2e8f0;
+      text-align: center;
+      max-width: 100%;
+    }
+    .battery-outline {
+      position: relative;
+      width: 28px;
+      height: 14px;
+      border: 2px solid #e2e8f0;
+      border-radius: 3px;
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+    }
+    .battery-bar {
+      height: 10px;
+      border-radius: 1px;
+    }
+    .battery-cap {
+      position: absolute;
+      right: -5px;
+      top: 3px;
+      width: 3px;
+      height: 6px;
+      background-color: #e2e8f0;
+      border-radius: 1px;
     }
     .weather-condition {
       font-size: 20px;
@@ -1225,7 +1265,7 @@ let E = class extends P {
   willUpdate(t) {
     if (this.hass && this.tileType !== this._loadedType) {
       const e = this.tileType;
-      this._loadedType = e, be(this.hass, e).then((s) => {
+      this._loadedType = e, ye(this.hass, e).then((s) => {
         this._loadedType === e && (this._entities = s.entities);
       });
     }
@@ -1410,7 +1450,7 @@ var cs = Object.defineProperty, ds = Object.getOwnPropertyDescriptor, k = (t, e,
     (a = t[n]) && (r = (i ? a(e, s, r) : a(r)) || r);
   return i && r && cs(e, s, r), r;
 };
-function ye(t) {
+function be(t) {
   switch (t.unit_of_measurement) {
     case "%":
       return { min: 0, max: 100 };
@@ -1433,7 +1473,7 @@ function ye(t) {
   return { min: 0, max: 100 };
 }
 const hs = (t) => t.replace(/\s*\([0-9A-F]+\)\s*$/i, "");
-let b = class extends P {
+let y = class extends P {
   constructor() {
     super(...arguments), this.selection = { kind: "none" }, this._addType = "entity", this._icons = [], this._compatible = null, this._shrinkError = "", this._rangeError = "", this._addError = "", this._compatSeq = 0;
   }
@@ -1449,7 +1489,7 @@ let b = class extends P {
   }
   _loadCompatible(t) {
     const e = ++this._compatSeq;
-    be(this.hass, t).then((s) => {
+    ye(this.hass, t).then((s) => {
       e === this._compatSeq && (this._compatible = s.entities);
     });
   }
@@ -1538,7 +1578,7 @@ let b = class extends P {
       col: s,
       rs: 1,
       cs: 1,
-      ...this._addType === "gauge" ? ye(i) : {}
+      ...this._addType === "gauge" ? be(i) : {}
     };
     this._emit("tile-added", { tile: r });
   }
@@ -1592,7 +1632,7 @@ let b = class extends P {
     const s = { ...t, type: e };
     delete s.min, delete s.max, delete s.icon, delete s.severity, this._emit("tile-changed", { tile: s });
     const i = ++this._compatSeq;
-    be(this.hass, e).then((r) => {
+    ye(this.hass, e).then((r) => {
       if (i !== this._compatSeq) return;
       this._compatible = r.entities;
       const n = this.page.tiles.find((o) => o.id === t.id);
@@ -1601,12 +1641,12 @@ let b = class extends P {
       if (n.entity_id && !a) {
         const o = { ...n };
         delete o.entity_id, this._emit("tile-changed", { tile: o });
-      } else a && e === "gauge" && n.min === void 0 && n.max === void 0 && this._emit("tile-changed", { tile: { ...n, ...ye(a) } });
+      } else a && e === "gauge" && n.min === void 0 && n.max === void 0 && this._emit("tile-changed", { tile: { ...n, ...be(a) } });
     });
   }
   _onEditEntityPicked(t, e) {
     const s = e.detail.entity, i = { ...t, entity_id: s.entity_id };
-    t.type === "gauge" && t.min === void 0 && t.max === void 0 && Object.assign(i, ye(s)), this._emit("tile-changed", { tile: i });
+    t.type === "gauge" && t.min === void 0 && t.max === void 0 && Object.assign(i, be(s)), this._emit("tile-changed", { tile: i });
   }
   _changeRange(t, e, s) {
     const i = s.target, r = Number(i.value), n = () => i.value = String(t[e] ?? (e === "min" ? 0 : 100));
@@ -1773,7 +1813,7 @@ let b = class extends P {
     return c`<div class="panel">${t}</div>`;
   }
 };
-b.styles = B`
+y.styles = B`
     :host {
       display: block;
     }
@@ -1921,34 +1961,34 @@ b.styles = B`
   `;
 k([
   f({ attribute: !1 })
-], b.prototype, "hass", 2);
+], y.prototype, "hass", 2);
 k([
   f({ attribute: !1 })
-], b.prototype, "page", 2);
+], y.prototype, "page", 2);
 k([
   f({ attribute: !1 })
-], b.prototype, "selection", 2);
+], y.prototype, "selection", 2);
 k([
   u()
-], b.prototype, "_addType", 2);
+], y.prototype, "_addType", 2);
 k([
   u()
-], b.prototype, "_icons", 2);
+], y.prototype, "_icons", 2);
 k([
   u()
-], b.prototype, "_compatible", 2);
+], y.prototype, "_compatible", 2);
 k([
   u()
-], b.prototype, "_shrinkError", 2);
+], y.prototype, "_shrinkError", 2);
 k([
   u()
-], b.prototype, "_rangeError", 2);
+], y.prototype, "_rangeError", 2);
 k([
   u()
-], b.prototype, "_addError", 2);
-b = k([
+], y.prototype, "_addError", 2);
+y = k([
   F("dash480-inspector")
-], b);
+], y);
 var ps = Object.defineProperty, us = Object.getOwnPropertyDescriptor, A = (t, e, s, i) => {
   for (var r = i > 1 ? void 0 : i ? us(e, s) : e, n = t.length - 1, a; n >= 0; n--)
     (a = t[n]) && (r = (i ? a(e, s, r) : a(r)) || r);
@@ -1999,7 +2039,7 @@ class _s {
     this._retried ? this._onStatus("error") : (this._retried = !0, this._timer = window.setTimeout(() => this._run(), 2e3));
   }
 }
-let y = class extends P {
+let b = class extends P {
   constructor() {
     super(...arguments), this._selection = { kind: "none" }, this._previewTiles = [], this._saveState = "idle", this._publishDirty = !1, this._publishing = !1, this._status = "", this._saver = new _s(
       (t) => Bt(this.hass, t.id, {
@@ -2162,7 +2202,7 @@ let y = class extends P {
     ` : h;
   }
 };
-y.styles = B`
+b.styles = B`
     :host {
       display: block;
     }
@@ -2225,37 +2265,37 @@ y.styles = B`
   `;
 A([
   f({ attribute: !1 })
-], y.prototype, "hass", 2);
+], b.prototype, "hass", 2);
 A([
   f({ attribute: !1 })
-], y.prototype, "panelId", 2);
+], b.prototype, "panelId", 2);
 A([
   f({ attribute: !1 })
-], y.prototype, "initialPage", 2);
+], b.prototype, "initialPage", 2);
 A([
   u()
-], y.prototype, "_draft", 2);
+], b.prototype, "_draft", 2);
 A([
   u()
-], y.prototype, "_selection", 2);
+], b.prototype, "_selection", 2);
 A([
   u()
-], y.prototype, "_previewTiles", 2);
+], b.prototype, "_previewTiles", 2);
 A([
   u()
-], y.prototype, "_saveState", 2);
+], b.prototype, "_saveState", 2);
 A([
   u()
-], y.prototype, "_publishDirty", 2);
+], b.prototype, "_publishDirty", 2);
 A([
   u()
-], y.prototype, "_publishing", 2);
+], b.prototype, "_publishing", 2);
 A([
   u()
-], y.prototype, "_status", 2);
-y = A([
+], b.prototype, "_status", 2);
+b = A([
   F("dash480-page-editor")
-], y);
+], b);
 var gs = Object.defineProperty, fs = Object.getOwnPropertyDescriptor, he = (t, e, s, i) => {
   for (var r = i > 1 ? void 0 : i ? fs(e, s) : e, n = t.length - 1, a; n >= 0; n--)
     (a = t[n]) && (r = (i ? a(e, s, r) : a(r)) || r);
