@@ -27,6 +27,9 @@ export interface GaugeSeverity {
   red?: number;
 }
 
+// "arc" keeps the single arc or the severity needle. "poop" is the litter fill.
+export type GaugeStyle = "arc" | "poop";
+
 export interface VisualTile {
   id: string;
   type: TileType;
@@ -39,6 +42,24 @@ export interface VisualTile {
   min?: number;
   max?: number;
   severity?: GaugeSeverity;
+  gauge_style?: GaugeStyle;
+}
+
+// Same markers as layout.tile_looks_like_litter. Entity ids are not renamed.
+const LITTER_MARKERS = ["litter", "poop", "waste"];
+
+export function looksLikeLitterDrawer(parts: Array<string | undefined | null>): boolean {
+  const blob = parts.filter((part): part is string => !!part).join(" ").toLowerCase();
+  return LITTER_MARKERS.some((marker) => blob.includes(marker));
+}
+
+export function resolvedGaugeStyle(
+  tile: { id?: string; entity_id?: string; gauge_style?: string },
+  friendlyName?: string,
+): GaugeStyle {
+  if (tile.gauge_style === "poop") return "poop";
+  if (tile.gauge_style === "arc") return "arc";
+  return looksLikeLitterDrawer([tile.id, tile.entity_id, friendlyName]) ? "poop" : "arc";
 }
 
 export interface VisualPage {

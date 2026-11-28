@@ -88,7 +88,7 @@ class GaugeSeverityPersistenceTests(unittest.TestCase):
                     "severity": {"red": "80", "green": 0, "yellow": 50, "nope": 1},
                 }],
             )
-            created = page["tiles"][0]["severity"]
+            created_tile = page["tiles"][0]
             updated = await self.store.async_update_page(page["id"], {"tiles": [{
                 "id": "salt",
                 "type": "gauge",
@@ -106,14 +106,18 @@ class GaugeSeverityPersistenceTests(unittest.TestCase):
                 "min": 0,
                 "max": 100,
             }]})
-            return created, updated
+            return created_tile, updated
 
-        created, updated = self._run(scenario())
-        self.assertEqual(created, {"green": 0, "yellow": 50, "red": 80})
+        created_tile, updated = self._run(scenario())
+        self.assertEqual(created_tile["severity"], {"green": 0, "yellow": 50, "red": 80})
+        self.assertEqual(created_tile["entity_id"], "sensor.zander_waste")
+        self.assertEqual(created_tile["gauge_style"], "poop")
         tiles = {tile["id"]: tile for tile in updated["tiles"]}
         self.assertEqual(tiles["salt"]["severity"], {"green": 10, "yellow": 3, "red": 0})
         self.assertEqual(tiles["salt"]["max"], 18)
+        self.assertNotIn("gauge_style", tiles["salt"])
         self.assertNotIn("severity", tiles["plain"])
+        self.assertNotIn("gauge_style", tiles["plain"])
         # What was written to the Store is the same canonical page the API returns.
         saved = self.store._store.saved["pages"]
         self.assertEqual(saved[0]["tiles"][0]["severity"], {"green": 10, "yellow": 3, "red": 0})

@@ -184,20 +184,84 @@ def normalize_gauge_severity(severity: Any) -> dict[str, int | float] | None:
     return cleaned or None
 
 
+# `gauge_style` on a gauge tile. "arc" is the existing arc / severity needle.
+# "poop" is the litter-drawer fill. Anything else is dropped.
+GAUGE_STYLE_ARC = "arc"
+GAUGE_STYLE_POOP = "poop"
+GAUGE_STYLES = (GAUGE_STYLE_ARC, GAUGE_STYLE_POOP)
+
+# Substrings that identify an existing litter-drawer tile from its saved
+# config (tile id or entity id) without renaming the Home Assistant entity.
+# "waste" is the name these drawers already use (sensor.waste, sensor.zander_waste).
+LITTER_DRAWER_MARKERS = ("litter", "poop", "waste")
+
+
+def normalize_gauge_style(style: Any) -> str | None:
+    """`'arc'` or `'poop'`, or None when the value isn't a known style."""
+    if style is None or style == "":
+        return None
+    name = str(style).lower()
+    return name if name in GAUGE_STYLES else None
+
+
+def tile_looks_like_litter(tile: dict, state: Any = None) -> bool:
+    """True when the tile's id, entity id, or friendly name names a litter drawer.
+
+    Friendly name is only available at render time (it is not stored on the
+    tile). Entity ids are never rewritten — this only chooses a gauge style.
+    """
+    parts = [str(tile.get("id") or ""), str(tile.get("entity_id") or "")]
+    if state is not None:
+        attrs = getattr(state, "attributes", None) or {}
+        parts.append(str(attrs.get("friendly_name") or ""))
+    blob = " ".join(parts).lower()
+    return any(marker in blob for marker in LITTER_DRAWER_MARKERS)
+
+
+def uses_poop_gauge(tile: dict, state: Any = None) -> bool:
+    """Whether this gauge tile draws the litter fill instead of an arc.
+
+    An explicit `gauge_style` wins. When the style is omitted, a tile whose
+    id, entity id, or friendly name looks like a litter drawer uses the poop
+    fill so existing Home tiles pick it up without a rename.
+    """
+    if tile.get("type") != "gauge":
+        return False
+    style = normalize_gauge_style(tile.get("gauge_style"))
+    if style == GAUGE_STYLE_POOP:
+        return True
+    if style == GAUGE_STYLE_ARC:
+        return False
+    return tile_looks_like_litter(tile, state)
+
+
 def normalize_tile(tile: dict) -> dict:
-    """Copy a gauge tile with its `severity` map normalized. Other tiles pass through.
+    """Copy a gauge tile with `severity` and `gauge_style` normalized.
 
     Empty or invalid severity is removed so the renderer falls back to the
-    single-color arc. Called from pages_store on create and update.
+    single-color arc. A litter-drawer gauge with no explicit style is saved
+    as `poop` so the editor and the panel agree; `arc` is kept when set.
+    Other tiles pass through unchanged. Called from pages_store on create
+    and update. Entity ids are not modified.
     """
-    if not isinstance(tile, dict) or tile.get("type") != "gauge" or "severity" not in tile:
+    if not isinstance(tile, dict) or tile.get("type") != "gauge":
+        return tile
+    if "severity" not in tile and "gauge_style" not in tile and not tile_looks_like_litter(tile):
         return tile
     tile = dict(tile)
-    cleaned = normalize_gauge_severity(tile.get("severity"))
-    if cleaned:
-        tile["severity"] = cleaned
+    if "severity" in tile:
+        cleaned = normalize_gauge_severity(tile.get("severity"))
+        if cleaned:
+            tile["severity"] = cleaned
+        else:
+            tile.pop("severity", None)
+    style = normalize_gauge_style(tile.get("gauge_style"))
+    if style == GAUGE_STYLE_ARC:
+        tile["gauge_style"] = GAUGE_STYLE_ARC
+    elif style == GAUGE_STYLE_POOP or tile_looks_like_litter(tile):
+        tile["gauge_style"] = GAUGE_STYLE_POOP
     else:
-        tile.pop("severity", None)
+        tile.pop("gauge_style", None)
     return tile
 
 
@@ -310,6 +374,17 @@ class GaugeTarget:
     center_y: float = 0.0
     inner_radius: float = 0.0
     outer_radius: float = 0.0
+    # Poop gauge only. `poop_size` 0 means this target is an arc or needle.
+    poop_size: int = 0
+    poop_y: int = 0
+    brown_id: int | None = None
+    card_id: int | None = None
+    title_id: int | None = None
+    neutral_bg: str = TILE_BG
+    neutral_text: str = TEXT_COLOR
+    neutral_title: str = LABEL_COLOR
+    # None → default 75/50 background. A tuple is the tile's severity map.
+    poop_severity: tuple[tuple[str, float], ...] | None = None
 
 
 def gauge_live_updates(target: GaugeTarget, state: Any) -> list[tuple[str, str]]:
@@ -319,8 +394,11 @@ def gauge_live_updates(target: GaugeTarget, state: Any) -> list[tuple[str, str]]
     The needle payload is an openHASP `points` JSON array. The value label is
     always published; a plain gauge also publishes the arc `.val`. A severity
     gauge publishes the backing line's points first, then the core, so the
-    outline and the bright stroke stay together as the value moves.
+    outline and the bright stroke stay together as the value moves. A poop
+    gauge publishes the brown image's window, the card color, and the label.
     """
+    if target.poop_size:
+        return poop_gauge_live_updates(target, state)
     clamped = gauge_arc_value(state, target.gmin, target.gmax)
     updates: list[tuple[str, str]] = []
     if target.arc_id is not None:
@@ -666,8 +744,9 @@ class PageRender:
     option_specs: list[dict] = field(default_factory=list)
     # entity -> gauge live-update targets. A plain gauge publishes the arc's
     # .val; a severity gauge publishes the backing line's .points and then
-    # the needle core's .points. Both also publish the value label's .text.
-    # Band arcs are static.
+    # the needle core's .points. A poop gauge publishes the brown image's
+    # window plus the card color. All of them publish the value label's .text.
+    # Band arcs and the grey pile are static.
     gauge_map: dict[str, list[GaugeTarget]] = field(default_factory=dict)
     # entity -> list of (page, icon_label_id, temp_label_id) — a weather
     # tile's live-update needs both the condition icon and the temperature
@@ -1128,6 +1207,391 @@ def tile_base_id(tile_index: int) -> int:
     return 1 + tile_index * TILE_ID_BUDGET
 
 
+# Litter-drawer fill. The panel's icon font has no emoji, so the shape is a
+# pre-rendered PNG (body, swirl, eyes, smile) served like the camera
+# thumbnails. Two copies share the silhouette: a grey one for the empty top,
+# and a brown one whose object is only as tall as the filled portion, with
+# `offset_y` shifting the bitmap up so the bottom of the pile stays put.
+# openHASP clips an `img` to its own box (zoom is what scales; w/h does not),
+# which is the reliable way to reveal a percentage without a second set of
+# shape objects. The severity needle already uses every id in TILE_ID_BUDGET,
+# so this path stays at base..base+4 (title, card, grey, brown, percent).
+#
+# Background colors are the gauge severity colors. A tile with a severity
+# map uses those bands. With no map, red starts at 75% and yellow at 50%
+# (inclusive, the same "from this value" rule as the arc). Nothing in the
+# saved tile config sets litter thresholds; the 50/80 figures in the severity
+# tests are chosen so the arc angles land on integers, so 75/50 is the default.
+POOP_BROWN = "#A56B3A"
+POOP_GREY = "#6B7280"
+POOP_FACE = "#2A1A10"
+POOP_LEVEL_TEXT = "#111827"
+POOP_DEFAULT_RED_PCT = 75
+POOP_DEFAULT_YELLOW_PCT = 50
+POOP_IMAGE_MIN = 16
+POOP_IMAGE_MAX = 160
+POOP_IMAGE_REV = 1
+# Within the tile id budget: base title, base+1 card, then these.
+POOP_GREY_ID_OFFSET = 2
+POOP_BROWN_ID_OFFSET = 3
+POOP_VALUE_ID_OFFSET = 4
+
+
+def poop_percent(state: Any, gmin: float, gmax: float) -> int | None:
+    """0–100 fill for a poop gauge, or None when the state isn't a number.
+
+    Half-up, so the digits, the brown window, and the default background
+    bands all agree on the same integer.
+    """
+    if not state or state.state in UNAVAILABLE_STATES:
+        return None
+    try:
+        raw = float(state.state)
+    except (TypeError, ValueError):
+        return None
+    span = gmax - gmin
+    if span <= 0:
+        return 0
+    frac = (raw - gmin) / span
+    frac = min(1.0, max(0.0, frac))
+    return int(frac * 100 + 0.5)
+
+
+def poop_background_color(
+    state: Any,
+    gmin: float,
+    gmax: float,
+    severity: Any,
+    neutral_bg: str,
+) -> tuple[str, str]:
+    """(card color, text color) for a poop tile.
+
+    Text is near-black on a severity color (it reads on green, yellow, and
+    red) and `None` is not returned for the text — callers that need the
+    neutral label color check the card against `neutral_bg`. A reading that
+    falls in a leading severity gap keeps `neutral_bg`.
+    """
+    pct = poop_percent(state, gmin, gmax)
+    if pct is None:
+        return neutral_bg, POOP_LEVEL_TEXT
+    bands = gauge_severity_bands(severity, gmin, gmax)
+    if not bands:
+        if pct >= POOP_DEFAULT_RED_PCT:
+            key = "red"
+        elif pct >= POOP_DEFAULT_YELLOW_PCT:
+            key = "yellow"
+        else:
+            key = "green"
+        return GAUGE_SEVERITY_COLORS[key], POOP_LEVEL_TEXT
+    clamped = gauge_arc_value(state, gmin, gmax)
+    for band in bands:
+        if band.start_value <= clamped < band.end_value:
+            return band.color, POOP_LEVEL_TEXT
+        if clamped == gmax and band.end_value == gmax and clamped >= band.start_value:
+            return band.color, POOP_LEVEL_TEXT
+    return neutral_bg, POOP_LEVEL_TEXT
+
+
+def poop_fill_window(poop_y: int, poop_size: int, pct: int) -> dict[str, int]:
+    """Brown-image geometry for `pct` (0–100).
+
+    `y`/`h` are the visible bottom slice. `offset_y` shifts the full bitmap
+    up by the hidden top, so the slice shows the bottom of the pile. At 0%
+    the object is hidden — openHASP dislikes a zero height.
+    """
+    pct = max(0, min(100, int(pct)))
+    fill = int(round(poop_size * pct / 100))
+    if fill <= 0:
+        return {"hidden": 1, "y": poop_y + poop_size - 1, "h": 1, "offset_y": 0}
+    fill = min(poop_size, fill)
+    hidden_top = poop_size - fill
+    return {"hidden": 0, "y": poop_y + hidden_top, "h": fill, "offset_y": -hidden_top}
+
+
+def poop_image_url(hass: Any, color: str, size: int) -> str:
+    """Absolute URL the panel fetches once per layout. Value changes do not refetch."""
+    base = "http://localhost:8123"
+    if hass is not None:
+        try:
+            from homeassistant.helpers.network import get_url
+
+            base = get_url(hass).rstrip("/")
+        except Exception:
+            pass
+    size = max(POOP_IMAGE_MIN, min(POOP_IMAGE_MAX, int(size)))
+    return (
+        f"{base}/api/dash480/poop.png?color={color}&size={size}&v={POOP_IMAGE_REV}"
+    )
+
+
+def _hex_rgb(color: str) -> tuple[int, int, int]:
+    value = color.lstrip("#")
+    return (int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16))
+
+
+def _lighten(rgb: tuple[int, int, int], amount: int) -> tuple[int, int, int]:
+    return tuple(min(255, channel + amount) for channel in rgb)  # type: ignore[return-value]
+
+
+def render_poop_png(color: str, size: int) -> bytes:
+    """RGBA PNG of the litter shape. `color` is `brown` or `grey`.
+
+    Drawn large and scaled down so the swirl edge stays smooth on a ~60px
+    tile. The two colors share every shape, so a brown copy clipped to the
+    bottom lines up with the grey copy behind it. Pillow is imported here
+    so the rest of this module still loads in tests that never draw.
+    """
+    if color not in ("brown", "grey"):
+        raise ValueError(f"unknown poop color {color!r}")
+    size = max(POOP_IMAGE_MIN, min(POOP_IMAGE_MAX, int(size)))
+    return _render_poop_png_cached(color, size)
+
+
+def _render_poop_png_cached(color: str, size: int) -> bytes:
+    # Local cache so a panel refetch of the same icon doesn't redraw.
+    # Keyed by the validated arguments render_poop_png already clamped.
+    cached = _POOP_PNG_CACHE.get((color, size))
+    if cached is not None:
+        return cached
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw
+
+    body = _hex_rgb(POOP_BROWN if color == "brown" else POOP_GREY)
+    highlight = _lighten(body, 48 if color == "brown" else 36)
+    face = _hex_rgb(POOP_FACE)
+    scale = 4
+    canvas = size * scale
+    image = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+
+    def ellipse(box: tuple[float, float, float, float], fill: tuple[int, int, int]) -> None:
+        draw.ellipse(
+            [box[0] * canvas, box[1] * canvas, box[2] * canvas, box[3] * canvas],
+            fill=fill + (255,),
+        )
+
+    # Soft-serve pile: wide base, then smaller scoops stepping up into a curl.
+    # Boxes are (left, top, right, bottom) in 0..1, y growing downward.
+    ellipse((0.06, 0.62, 0.94, 0.98), body)
+    ellipse((0.14, 0.46, 0.86, 0.78), body)
+    ellipse((0.24, 0.32, 0.74, 0.60), body)
+    ellipse((0.36, 0.18, 0.78, 0.46), body)
+    ellipse((0.50, 0.08, 0.76, 0.30), body)
+    ellipse((0.56, 0.02, 0.72, 0.16), body)
+    # Specular blob on the upper scoop. Same shape in both colors.
+    ellipse((0.30, 0.36, 0.42, 0.46), highlight)
+    # Eyes and smile sit on both copies so a fill line through the face
+    # doesn't swap the features for background.
+    ellipse((0.36, 0.40, 0.44, 0.54), face)
+    ellipse((0.54, 0.40, 0.62, 0.54), face)
+    ellipse((0.375, 0.415, 0.40, 0.46), (255, 255, 255))
+    ellipse((0.555, 0.415, 0.58, 0.46), (255, 255, 255))
+    smile_box = [0.40 * canvas, 0.50 * canvas, 0.62 * canvas, 0.66 * canvas]
+    draw.arc(smile_box, start=20, end=160, fill=face + (255,), width=max(2, canvas // 40))
+
+    try:
+        resample = Image.Resampling.LANCZOS
+    except AttributeError:
+        resample = Image.LANCZOS
+    image = image.resize((size, size), resample)
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    png = buffer.getvalue()
+    _POOP_PNG_CACHE[(color, size)] = png
+    return png
+
+
+_POOP_PNG_CACHE: dict[tuple[str, int], bytes] = {}
+
+
+@dataclass(frozen=True)
+class PoopLayout:
+    """Where the percentage and the pile sit under the tile title."""
+
+    font: int
+    line_h: int
+    label_x: int
+    label_y: int
+    label_w: int
+    poop_x: int
+    poop_y: int
+    poop_size: int
+
+
+def poop_tile_layout(x: int, y: int, w: int, h: int) -> PoopLayout:
+    """Largest battery-style percentage that still leaves a pile under it.
+
+    56pt is the battery readout (the "100%" advance at that size is 119px).
+    A 3×2 visual cell is 128×165, which fits 56pt plus a ~60px pile. Shorter
+    cells step down the font. The pile is capped so a spanned tile doesn't
+    ask the panel to decode a large PNG.
+    """
+    content_top = y + 30
+    content_h = max(1, (y + h - 4) - content_top)
+    content_w = max(1, w - 8)
+    chosen_font = 20
+    chosen_line = 24
+    chosen_size = POOP_IMAGE_MIN
+    for font in (BATTERY_PCT_FONT, 48, 40, 32, 24, 20):
+        line_h = max(font, round(font * BATTERY_PCT_LINE_H / BATTERY_PCT_FONT))
+        text_w = round(font * 119 / BATTERY_PCT_FONT)
+        room = content_h - line_h - 2
+        size = min(content_w, room, POOP_IMAGE_MAX)
+        if text_w <= content_w and size >= 32:
+            chosen_font = font
+            chosen_line = line_h
+            chosen_size = size
+            break
+    else:
+        room = content_h - chosen_line - 2
+        chosen_size = min(content_w, max(POOP_IMAGE_MIN, room), POOP_IMAGE_MAX)
+    chosen_size = max(POOP_IMAGE_MIN, int(chosen_size))
+    poop_x = x + max(0, (w - chosen_size) // 2)
+    poop_y = content_top + chosen_line + 2
+    if poop_y + chosen_size > y + h - 2:
+        chosen_size = max(POOP_IMAGE_MIN, y + h - 2 - poop_y)
+        poop_x = x + max(0, (w - chosen_size) // 2)
+    return PoopLayout(
+        font=chosen_font,
+        line_h=chosen_line,
+        label_x=x + 4,
+        label_y=content_top,
+        label_w=content_w,
+        poop_x=poop_x,
+        poop_y=poop_y,
+        poop_size=chosen_size,
+    )
+
+
+def poop_gauge_live_updates(target: GaugeTarget, state: Any) -> list[tuple[str, str]]:
+    """MQTT updates for one poop gauge: fill window, card color, percentage.
+
+    Geometry is published before `hidden` flips off, so a 0% → N% change
+    doesn't flash the full brown bitmap. The grey image is not touched.
+    """
+    pct = poop_percent(state, target.gmin, target.gmax)
+    severity = dict(target.poop_severity) if target.poop_severity else None
+    if pct is None:
+        window = poop_fill_window(target.poop_y, target.poop_size, 0)
+        bg = target.neutral_bg
+        text_color = target.neutral_text
+        title_color = target.neutral_title
+        label = "--"
+    else:
+        window = poop_fill_window(target.poop_y, target.poop_size, pct)
+        bg, level_text = poop_background_color(
+            state, target.gmin, target.gmax, severity, target.neutral_bg,
+        )
+        if bg == target.neutral_bg:
+            title_color = target.neutral_title
+            text_color = target.neutral_text
+        else:
+            title_color = level_text
+            text_color = level_text
+        label = f"{pct}%"
+    brown = target.brown_id
+    prefix = f"p{target.page}b"
+    return [
+        (f"{prefix}{brown}.y", str(window["y"])),
+        (f"{prefix}{brown}.h", str(window["h"])),
+        (f"{prefix}{brown}.offset_y", str(window["offset_y"])),
+        (f"{prefix}{brown}.hidden", str(window["hidden"])),
+        (f"{prefix}{target.card_id}.bg_color", bg),
+        (f"{prefix}{target.title_id}.text_color", title_color),
+        (f"{prefix}{target.label_id}.text", label),
+        (f"{prefix}{target.label_id}.text_color", text_color),
+    ]
+
+
+def _severity_tuple(severity: Any) -> tuple[tuple[str, float], ...] | None:
+    cleaned = normalize_gauge_severity(severity)
+    if not cleaned:
+        return None
+    return tuple((key, float(value)) for key, value in cleaned.items())
+
+
+def _render_poop_gauge(
+    out: "PageRender",
+    page: int,
+    base: int,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    ent: str,
+    st: Any,
+    tile: dict,
+    palette: dict,
+    hass: Any = None,
+) -> None:
+    """Append the litter pile. The caller has already drawn the card and title.
+
+    Object ids, all inside TILE_ID_BUDGET: base title, base+1 card, base+2
+    grey pile, base+3 brown pile (the moving window), base+4 percentage.
+    """
+    gmin = float(tile.get("min", 0))
+    gmax = float(tile.get("max", 100))
+    if gmax <= gmin:
+        gmax = gmin + 1
+    placed = poop_tile_layout(x, y, w, h)
+    pct = poop_percent(st, gmin, gmax)
+    severity = _severity_tuple(tile.get("severity"))
+    bg, level_text = poop_background_color(st, gmin, gmax, severity, palette["tile_bg"])
+    # Near-black reads on the green/yellow/red card. On the neutral card
+    # (unavailable, or a value in a severity gap) use the palette text.
+    if pct is not None and bg != palette["tile_bg"]:
+        title_color = level_text
+        value_color = level_text
+    else:
+        title_color = palette["label"]
+        value_color = palette["text"]
+    label = "--" if pct is None else f"{pct}%"
+    window = poop_fill_window(placed.poop_y, placed.poop_size, 0 if pct is None else pct)
+
+    for obj in out.objects:
+        if obj.get("page") == page and obj.get("id") == base + 1:
+            obj["bg_color"] = bg
+        elif obj.get("page") == page and obj.get("id") == base:
+            obj["text_color"] = title_color
+
+    grey_id = base + POOP_GREY_ID_OFFSET
+    brown_id = base + POOP_BROWN_ID_OFFSET
+    value_id = base + POOP_VALUE_ID_OFFSET
+    grey_src = poop_image_url(hass, "grey", placed.poop_size)
+    brown_src = poop_image_url(hass, "brown", placed.poop_size)
+    out.objects.append({
+        "page": page, "obj": "img", "id": grey_id,
+        "x": placed.poop_x, "y": placed.poop_y,
+        "w": placed.poop_size, "h": placed.poop_size,
+        "src": grey_src, "auto_size": 0, "zoom": 256, "offset_y": 0,
+        "click": False,
+    })
+    out.objects.append({
+        "page": page, "obj": "img", "id": brown_id,
+        "x": placed.poop_x, "y": window["y"],
+        "w": placed.poop_size, "h": window["h"],
+        "src": brown_src, "auto_size": 0, "zoom": 256,
+        "offset_y": window["offset_y"],
+        "hidden": bool(window["hidden"]),
+        "click": False,
+    })
+    out.objects.append({
+        "page": page, "obj": "label", "id": value_id,
+        "x": placed.label_x, "y": placed.label_y,
+        "w": placed.label_w, "h": placed.line_h,
+        "text": label, "text_font": placed.font, "align": "center",
+        "text_color": value_color, "bg_opa": 0,
+    })
+    out.gauge_map.setdefault(ent, []).append(GaugeTarget(
+        page=page, label_id=value_id, gmin=gmin, gmax=gmax,
+        poop_size=placed.poop_size, poop_y=placed.poop_y, brown_id=brown_id,
+        card_id=base + 1, title_id=base,
+        neutral_bg=palette["tile_bg"], neutral_text=palette["text"],
+        neutral_title=palette["label"], poop_severity=severity,
+    ))
+
+
 def _render_gauge(
     out: "PageRender",
     page: int,
@@ -1279,7 +1743,10 @@ def render_tile_page(
                              "text_color": palette["label"], "bg_opa": 0, "mode": "dots"})
 
         if tile_type == "gauge":
-            _render_gauge(out, page, base, x, y, w, h, ent, st, tile, palette)
+            if uses_poop_gauge(tile, st):
+                _render_poop_gauge(out, page, base, x, y, w, h, ent, st, tile, palette, hass)
+            else:
+                _render_gauge(out, page, base, x, y, w, h, ent, st, tile, palette)
             continue
 
         if tile_type == "weather":

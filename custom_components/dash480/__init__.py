@@ -69,6 +69,38 @@ class Dash480CameraThumbnailView(HomeAssistantView):
             _LOGGER.exception("Error serving camera thumbnail for entity %s: %s", entity_id, err)
             return web.Response(status=500, text=f"Error: {err}")
 
+
+class Dash480PoopGaugeView(HomeAssistantView):
+    """Serve the litter-drawer pile PNG, unauthenticated so the panel can fetch it.
+
+    The bitmap depends only on color and size, not on the live percentage.
+    The panel clips the brown copy; MQTT moves that clip as the sensor changes.
+    """
+
+    url = "/api/dash480/poop.png"
+    name = "api:dash480:poop_png"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        color = request.query.get("color", "brown")
+        if color not in ("brown", "grey"):
+            return web.Response(status=400, text="color must be brown or grey")
+        try:
+            size = int(request.query.get("size", "96"))
+        except (TypeError, ValueError):
+            return web.Response(status=400, text="size must be an integer")
+        hass = request.app["hass"]
+        try:
+            png = await hass.async_add_executor_job(render_poop_png, color, size)
+        except Exception as err:
+            _LOGGER.exception("Error rendering poop gauge image: %s", err)
+            return web.Response(status=500, text="Error rendering image")
+        return web.Response(
+            body=png,
+            content_type="image/png",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
 from .const import DOMAIN
 from .layout import (
     DEFAULT_WEATHER_ICON,
@@ -83,6 +115,7 @@ from .layout import (
     home_fallback_objects,
     option_page_allocator,
     page_background,
+    render_poop_png,
     resolve_layout,
     resolve_palette,
     render_page,
@@ -172,6 +205,7 @@ async def async_setup(hass: HomeAssistant, config):
         return True
 
     hass.http.register_view(Dash480CameraThumbnailView())
+    hass.http.register_view(Dash480PoopGaugeView())
 
     async def _pick_entry_id(call) -> str | None:
         eid = call.data.get("entry_id")
@@ -671,8 +705,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # rewire gauge listeners. A plain gauge publishes the arc's .val; a
         # severity gauge publishes the backing line's .points and then the
         # needle core's .points (band arcs stay put — they depend on
-        # min/max/severity, not the live value). Both publish the value
-        # label's .text. The two point payloads are the same short array.
+        # min/max/severity, not the live value). A poop gauge publishes the
+        # brown image's y/h/offset_y/hidden and the card's bg_color. All of
+        # them publish the value label's .text. The two needle payloads are
+        # the same short array.
         for key in list(hass.data[DOMAIN][entry.entry_id].keys()):
             if key.startswith("unsub_gauge_"):
                 u = hass.data[DOMAIN][entry.entry_id].pop(key)
