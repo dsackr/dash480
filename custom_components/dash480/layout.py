@@ -745,6 +745,134 @@ def render_page(
     return out
 
 
+# Battery percentage is the dominant readout. openHASP 0.7 draws a numeric
+# text_font from the embedded Roboto Condensed TTF (bitmap sizes are only
+# 12, 16, 24, and 32). Shaped advance of "100%", tabular digits, no kerning:
+#   48pt → 102px, 52pt → 111px, 56pt → 119px, 60pt → 128px,
+#   64pt → 137px, 68pt → 145px, 72pt → 154px.
+# A 3×2 cell is 128×120 (column pitch 152px). 56pt is 2.8× the previous
+# 20pt label and the largest size that keeps "100%" inside that cell with
+# a few pixels of side margin. 60pt is the full cell width; 64pt fits a
+# ~150px slot but spills past the 128px card, and with the title still on
+# the tile it also crowds the icon off the bottom.
+BATTERY_PCT_FONT = 56
+# hhea line box is (1900+500)/2048*56 ≈ 65.6px; Windows metrics are ≈ 67.2px.
+# 68px covers both so the glyphs are not clipped.
+BATTERY_PCT_LINE_H = 68
+# Small level icon under the number. The live MQTT updater scales the inner
+# bar to BATTERY_BAR_MAX_W, which is the body width minus a 2px inset on
+# each side — that has to match the rectangle emitted below.
+BATTERY_BODY_W = 28
+BATTERY_BODY_H = 14
+BATTERY_CAP_W = 3
+BATTERY_CAP_H = 6
+BATTERY_BAR_INSET = 2
+BATTERY_BAR_MAX_W = BATTERY_BODY_W - 2 * BATTERY_BAR_INSET
+BATTERY_BAR_H = BATTERY_BODY_H - 2 * BATTERY_BAR_INSET
+# Red below 15, amber below 50, green from 50 up. Same thresholds as before.
+BATTERY_COLOR_LOW = "#EF4444"
+BATTERY_COLOR_MID = "#F59E0B"
+BATTERY_COLOR_HIGH = "#10B981"
+
+
+def battery_fill_color(pct: int) -> str:
+    """Fill color for a battery level icon at `pct` (0–100)."""
+    if pct < 15:
+        return BATTERY_COLOR_LOW
+    if pct < 50:
+        return BATTERY_COLOR_MID
+    return BATTERY_COLOR_HIGH
+
+
+def battery_fill_width(pct: int) -> int:
+    """Inner-bar width in pixels for `pct`, matching the icon emitted below."""
+    clamped = max(0, min(100, pct))
+    return int((clamped / 100) * BATTERY_BAR_MAX_W)
+
+
+def _append_battery_objects(
+    out: "PageRender",
+    page: int,
+    base: int,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    ent: str,
+    pct: int,
+    palette: dict,
+) -> None:
+    """Percentage as the dominant label, with a small battery icon under it.
+
+    The caller has already drawn the tile background and the title (at y+6,
+    24px tall). The stack is centered in the space under that title and kept
+    inside the tile rect.
+    """
+    label_x = x + 4
+    label_w = max(1, w - 8)
+    content_top = y + 30
+    content_bottom = y + h - 4
+    icon_gap = 2
+    stack_h = BATTERY_PCT_LINE_H + icon_gap + BATTERY_BODY_H
+    extra = max(0, (content_bottom - content_top) - stack_h)
+    pct_y = content_top + extra // 2
+    icon_y = pct_y + BATTERY_PCT_LINE_H + icon_gap
+    icon_x = x + max(0, (w - (BATTERY_BODY_W + BATTERY_CAP_W)) // 2)
+
+    out.objects.append({
+        "page": page,
+        "obj": "label",
+        "id": base + 5,
+        "x": label_x,
+        "y": pct_y,
+        "w": label_w,
+        "h": BATTERY_PCT_LINE_H,
+        "text": f"{pct}%",
+        "text_font": BATTERY_PCT_FONT,
+        "text_color": palette["text"],
+        "bg_opa": 0,
+        "align": "center",
+    })
+    out.objects.append({
+        "page": page,
+        "obj": "obj",
+        "id": base + 2,
+        "x": icon_x,
+        "y": icon_y,
+        "w": BATTERY_BODY_W,
+        "h": BATTERY_BODY_H,
+        "radius": 3,
+        "border_width": 2,
+        "border_color": palette["text"],
+        "bg_opa": 0,
+    })
+    out.objects.append({
+        "page": page,
+        "obj": "obj",
+        "id": base + 3,
+        "x": icon_x + BATTERY_BODY_W,
+        "y": icon_y + (BATTERY_BODY_H - BATTERY_CAP_H) // 2,
+        "w": BATTERY_CAP_W,
+        "h": BATTERY_CAP_H,
+        "radius": 1,
+        "bg_color": palette["text"],
+        "border_width": 0,
+    })
+    out.objects.append({
+        "page": page,
+        "obj": "obj",
+        "id": base + 4,
+        "x": icon_x + BATTERY_BAR_INSET,
+        "y": icon_y + BATTERY_BAR_INSET,
+        "w": battery_fill_width(pct),
+        "h": BATTERY_BAR_H,
+        "radius": 2,
+        "bg_color": battery_fill_color(pct),
+        "border_width": 0,
+    })
+    out.battery_map.setdefault(ent, []).append((page, base + 5, base + 4))
+
+
 def _dispatch_entity_content(
     out: "PageRender",
     page: int,
@@ -814,70 +942,7 @@ def _dispatch_entity_content(
         except (ValueError, TypeError):
             pct = 50
         pct = max(0, min(100, pct))
-        
-        # Center the battery outline and text label horizontally inside the tile
-        cx = x + max(8, (w - 116) // 2)
-        cy = y + 36 + max(0, (h - 36 - 24) // 2)
-        
-        bar_w = int((pct / 100) * 42)
-        bar_color = "#EF4444" if pct < 15 else ("#F59E0B" if pct < 50 else "#10B981")
-        
-        # Outer outline
-        out.objects.append({
-            "page": page,
-            "obj": "obj",
-            "id": base + 2,
-            "x": cx,
-            "y": cy,
-            "w": 48,
-            "h": 24,
-            "radius": 4,
-            "border_width": 2,
-            "border_color": palette["text"],
-            "bg_opa": 0,
-        })
-        # Terminal cap
-        out.objects.append({
-            "page": page,
-            "obj": "obj",
-            "id": base + 3,
-            "x": cx + 48,
-            "y": cy + 7,
-            "w": 4,
-            "h": 10,
-            "radius": 1,
-            "bg_color": palette["text"],
-            "border_width": 0,
-        })
-        # Inner bar
-        out.objects.append({
-            "page": page,
-            "obj": "obj",
-            "id": base + 4,
-            "x": cx + 3,
-            "y": cy + 3,
-            "w": bar_w,
-            "h": 18,
-            "radius": 2,
-            "bg_color": bar_color,
-            "border_width": 0,
-        })
-        # Percentage text label
-        out.objects.append({
-            "page": page,
-            "obj": "label",
-            "id": base + 5,
-            "x": cx + 60,
-            "y": cy - 2,
-            "w": 52,
-            "h": 28,
-            "text": f"{pct}%",
-            "text_font": 20,
-            "text_color": palette["text"],
-            "bg_opa": 0,
-            "align": "left",
-        })
-        out.battery_map.setdefault(ent, []).append((page, base + 5, base + 4))
+        _append_battery_objects(out, page, base, x, y, w, h, ent, pct, palette)
         return
 
     if domain in ("switch", "light", "fan"):

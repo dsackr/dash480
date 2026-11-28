@@ -315,15 +315,17 @@ export class Dash480PreviewCanvas extends LitElement {
                       ? (() => {
                           const val = parseInt(t.state ?? "", 10) || 50;
                           const pctVal = Math.max(0, Math.min(100, val));
-                          const barW = Math.round((pctVal / 100) * 42);
+                          // Inner width of the 28px body after the 2px border. Same
+                          // thresholds as layout.py (red < 15, amber < 50, else green).
+                          const barW = Math.round((pctVal / 100) * 24);
                           const color = pctVal < 15 ? "#EF4444" : (pctVal < 50 ? "#F59E0B" : "#10B981");
                           return html`
-                            <div class="battery-preview-container" style="display: flex; align-items: center; justify-content: center; gap: 12px; height: calc(100% - 30px); margin-top: 4px;">
-                              <div class="battery-outline" style="position: relative; width: 48px; height: 24px; border: 2px solid #e2e8f0; border-radius: 4px; box-sizing: border-box; display: flex; align-items: center; padding: 1px;">
-                                <div class="battery-bar" style="width: ${barW}px; height: 100%; background-color: ${color}; border-radius: 2px; transition: width 0.2s ease;"></div>
-                                <div class="battery-cap" style="position: absolute; right: -6px; top: 5px; width: 4px; height: 10px; background-color: #e2e8f0; border-radius: 1px;"></div>
+                            <div class="battery-preview-container">
+                              <div class="battery-text">${pctVal}%</div>
+                              <div class="battery-outline">
+                                <div class="battery-bar" style="width: ${barW}px; background-color: ${color};"></div>
+                                <div class="battery-cap"></div>
                               </div>
-                              <div class="battery-text" style="font-size: 20px; font-weight: bold; color: #e2e8f0;">${pctVal}%</div>
                             </div>
                           `;
                         })()
@@ -439,6 +441,46 @@ export class Dash480PreviewCanvas extends LitElement {
     .tile-state {
       font-size: 14px;
       margin-top: 4px;
+    }
+    .battery-preview-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: calc(100% - 18px);
+    }
+    .battery-text {
+      font-size: 44px;
+      font-weight: 700;
+      line-height: 0.9;
+      letter-spacing: -1px;
+      color: #e2e8f0;
+      text-align: center;
+      max-width: 100%;
+    }
+    .battery-outline {
+      position: relative;
+      width: 28px;
+      height: 14px;
+      border: 2px solid #e2e8f0;
+      border-radius: 3px;
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+    }
+    .battery-bar {
+      height: 10px;
+      border-radius: 1px;
+    }
+    .battery-cap {
+      position: absolute;
+      right: -5px;
+      top: 3px;
+      width: 3px;
+      height: 6px;
+      background-color: #e2e8f0;
+      border-radius: 1px;
     }
     .weather-condition {
       font-size: 20px;

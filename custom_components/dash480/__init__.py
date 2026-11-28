@@ -72,6 +72,8 @@ class Dash480CameraThumbnailView(HomeAssistantView):
 from .const import DOMAIN
 from .layout import (
     DEFAULT_WEATHER_ICON,
+    battery_fill_color,
+    battery_fill_width,
     build_option_page,
     build_page_ring,
     display_state,
@@ -761,8 +763,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     except (ValueError, TypeError):
                         return
                     pct = max(0, min(100, pct))
-                    bar_w = int((pct / 100) * 42)
-                    bar_color = "#EF4444" if pct < 15 else ("#F59E0B" if pct < 50 else "#10B981")
+                    bar_w = battery_fill_width(pct)
+                    bar_color = battery_fill_color(pct)
                     
                     for (pnum, text_id, bar_id) in battery_map.get(eid, []):
                         await mqtt.async_publish(hass, f"hasp/{node_name}/command/p{pnum}b{text_id}.text", f"{pct}%")

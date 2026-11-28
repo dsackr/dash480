@@ -174,10 +174,10 @@ class RenderPageTests(unittest.TestCase):
         slots = [("s1", "sensor.living_room_frame_1_battery")]
         alloc = layout.option_page_allocator(50)
         render = layout.render_page(2, "grid_3x2", slots, {}, self.lookup, alloc, hass=None)
-        
+
         # Verify that battery_map has mapped the entity
         self.assertIn("sensor.living_room_frame_1_battery", render.battery_map)
-        
+
         # Since base for first slot starts at 10 (base = 10)
         obj_types = [o["obj"] for o in render.objects if o.get("id") in (12, 13, 14, 15)]
         self.assertCountEqual(obj_types, ["obj", "obj", "obj", "label"])
@@ -223,6 +223,167 @@ class RenderPageTests(unittest.TestCase):
                     sys.modules.pop(k, None)
                 else:
                     sys.modules[k] = v
+
+
+class BatteryTileTests(unittest.TestCase):
+    """The percentage is the dominant element on every battery tile.
+
+    56pt is the largest Roboto Condensed size whose shaped "100%" (119px)
+    fits a 128px-wide 3×2 cell. The previous readout was 20pt, beside the icon.
+    """
+
+    def setUp(self):
+        self.states = {
+            "sensor.frame_1_battery": fake_state("26", friendly_name="Frame 1", device_class="battery"),
+            "sensor.frame_2_battery": fake_state("100", friendly_name="Frame 2", device_class="battery"),
+            "sensor.temp": fake_state("72", friendly_name="Temp"),
+        }
+
+    def lookup(self, entity_id):
+        return self.states.get(entity_id)
+
+    def _render(self, slots, palette=None):
+        kwargs = {}
+        if palette is not None:
+            kwargs["palette"] = palette
+        return layout.render_page(
+            2, "grid_3x2", slots, {}, self.lookup, layout.option_page_allocator(50), **kwargs
+        )
+
+    def _tile_bg(self, render, x):
+        return next(o for o in render.objects if o.get("obj") == "obj" and o.get("x") == x and o.get("w") == 128)
+
+    def _pct_label(self, render, text):
+        return next(o for o in render.objects if o.get("obj") == "label" and o.get("text") == text)
+
+    def test_fill_thresholds_and_width_match_the_icon(self):
+        self.assertEqual(layout.battery_fill_color(0), "#EF4444")
+        self.assertEqual(layout.battery_fill_color(14), "#EF4444")
+        self.assertEqual(layout.battery_fill_color(15), "#F59E0B")
+        self.assertEqual(layout.battery_fill_color(26), "#F59E0B")
+        self.assertEqual(layout.battery_fill_color(49), "#F59E0B")
+        self.assertEqual(layout.battery_fill_color(50), "#10B981")
+        self.assertEqual(layout.battery_fill_color(76), "#10B981")
+        self.assertEqual(layout.battery_fill_color(100), "#10B981")
+        self.assertEqual(layout.battery_fill_width(0), 0)
+        self.assertEqual(layout.battery_fill_width(100), layout.BATTERY_BAR_MAX_W)
+        self.assertEqual(layout.battery_fill_width(26), int(26 / 100 * layout.BATTERY_BAR_MAX_W))
+        self.assertLess(layout.BATTERY_BAR_MAX_W, layout.BATTERY_BODY_W)
+
+    def test_percentage_is_large_centered_and_inside_the_tile(self):
+        render = self._render([
+            ("s1", "sensor.frame_1_battery"),
+            ("s2", "sensor.temp"),
+            ("s3", "sensor.frame_2_battery"),
+        ])
+        for obj in render.objects:
+            json.dumps(obj)
+
+        tile = self._tile_bg(render, 24)
+        label = self._pct_label(render, "26%")
+        self.assertEqual(label["text_font"], layout.BATTERY_PCT_FONT)
+        self.assertEqual(layout.BATTERY_PCT_FONT, 56)
+        self.assertGreaterEqual(label["text_font"], 20 * 2)
+        self.assertEqual(label["align"], "center")
+        self.assertEqual(label["text_color"], "#E5E7EB")
+        # Shaped "100%" at 56pt is 119px; the box has to be at least that wide
+        # and still sit inside the 128px card (inset 4px → 120px).
+        self.assertGreaterEqual(label["w"], 119)
+        self.assertLessEqual(label["x"] + label["w"], tile["x"] + tile["w"])
+        self.assertGreaterEqual(label["x"], tile["x"])
+        self.assertGreaterEqual(label["y"], tile["y"])
+        self.assertLessEqual(label["y"] + label["h"], tile["y"] + tile["h"])
+
+        # Title stays the small label above the number.
+        title = next(o for o in render.objects if o.get("text") == "Frame 1")
+        self.assertEqual(title["text_font"], 18)
+        self.assertLess(title["y"] + title["h"], label["y"])
+
+        # Icon is under the number, still inside the card, and the live-update
+        # ids are the percentage label and the inner bar.
+        outline = next(o for o in render.objects if o.get("id") == label["id"] - 3)
+        cap = next(o for o in render.objects if o.get("id") == label["id"] - 2)
+        bar = next(o for o in render.objects if o.get("id") == label["id"] - 1)
+        self.assertEqual(outline["w"], layout.BATTERY_BODY_W)
+        self.assertEqual(outline["h"], layout.BATTERY_BODY_H)
+        self.assertEqual(outline["border_color"], "#E5E7EB")
+        self.assertGreaterEqual(outline["y"], label["y"] + label["h"])
+        for part in (outline, cap, bar):
+            self.assertGreaterEqual(part["x"], tile["x"])
+            self.assertGreaterEqual(part["y"], tile["y"])
+            self.assertLessEqual(part["x"] + part["w"], tile["x"] + tile["w"])
+            self.assertLessEqual(part["y"] + part["h"], tile["y"] + tile["h"])
+        self.assertEqual(bar["w"], layout.battery_fill_width(26))
+        self.assertEqual(bar["bg_color"], "#F59E0B")
+        self.assertEqual(bar["h"], layout.BATTERY_BAR_H)
+        self.assertEqual(render.battery_map["sensor.frame_1_battery"], [(2, label["id"], bar["id"])])
+
+        # The other battery tile gets the same treatment. The sensor between
+        # them stays a normal value button.
+        full = self._pct_label(render, "100%")
+        self.assertEqual(full["text_font"], 56)
+        self.assertEqual(full["align"], "center")
+        full_bar = next(o for o in render.objects if o.get("id") == full["id"] - 1)
+        self.assertEqual(full_bar["w"], layout.BATTERY_BAR_MAX_W)
+        self.assertEqual(full_bar["bg_color"], "#10B981")
+        temp = next(o for o in render.objects if o.get("obj") == "btn" and o.get("text") == "72")
+        self.assertEqual(temp["text_font"], 20)
+        self.assertNotIn("sensor.temp", render.battery_map)
+
+    def test_low_battery_stays_red_and_unavailable_falls_back(self):
+        self.states["sensor.frame_1_battery"] = fake_state("9", friendly_name="Frame 1", device_class="battery")
+        render = self._render([("s1", "sensor.frame_1_battery")])
+        bar = next(o for o in render.objects if o.get("id") == 14)
+        self.assertEqual(bar["bg_color"], "#EF4444")
+        self.assertEqual(self._pct_label(render, "9%")["text_font"], 56)
+
+        self.states["sensor.frame_1_battery"] = fake_state("unavailable", device_class="battery")
+        render = self._render([("s1", "sensor.frame_1_battery")])
+        self.assertEqual(self._pct_label(render, "50%")["text_font"], 56)
+        bar = next(o for o in render.objects if o.get("id") == 14)
+        self.assertEqual(bar["bg_color"], "#10B981")
+
+    def test_device_class_battery_without_battery_in_the_name(self):
+        self.states["sensor.frame_1"] = fake_state("40", friendly_name="Frame 1", device_class="battery")
+        render = self._render([("s1", "sensor.frame_1")])
+        label = self._pct_label(render, "40%")
+        self.assertEqual(label["text_font"], 56)
+        bar = next(o for o in render.objects if o.get("id") == label["id"] - 1)
+        self.assertEqual(bar["bg_color"], "#F59E0B")
+
+    def test_light_palette_keeps_text_color_and_thresholds(self):
+        render = self._render([("s1", "sensor.frame_1_battery")], palette=layout.LIGHT_PALETTE)
+        label = self._pct_label(render, "26%")
+        self.assertEqual(label["text_color"], layout.LIGHT_PALETTE["text"])
+        outline = next(o for o in render.objects if o.get("id") == label["id"] - 3)
+        self.assertEqual(outline["border_color"], layout.LIGHT_PALETTE["text"])
+        bar = next(o for o in render.objects if o.get("id") == label["id"] - 1)
+        self.assertEqual(bar["bg_color"], "#F59E0B")
+
+    def test_visual_builder_battery_tile_uses_the_same_readout(self):
+        page = {
+            "columns": 3,
+            "rows": 2,
+            "tiles": [{
+                "id": "t1",
+                "type": "entity",
+                "entity_id": "sensor.frame_2_battery",
+                "row": 0,
+                "col": 0,
+            }],
+        }
+        render = layout.render_tile_page(2, page, self.lookup, layout.option_page_allocator(50))
+        label = self._pct_label(render, "100%")
+        self.assertEqual(label["text_font"], 56)
+        self.assertEqual(label["align"], "center")
+        tile = next(o for o in render.objects if o.get("obj") == "obj" and o.get("radius") == 14)
+        for obj in render.objects:
+            if obj.get("id") in (label["id"], label["id"] - 1, label["id"] - 2, label["id"] - 3):
+                self.assertGreaterEqual(obj["x"], tile["x"])
+                self.assertGreaterEqual(obj["y"], tile["y"])
+                self.assertLessEqual(obj["x"] + obj["w"], tile["x"] + tile["w"])
+                self.assertLessEqual(obj["y"] + obj["h"], tile["y"] + tile["h"])
+        self.assertIn("sensor.frame_2_battery", render.battery_map)
 
 
 class OptionPageTests(unittest.TestCase):
