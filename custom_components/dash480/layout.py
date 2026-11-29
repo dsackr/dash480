@@ -1208,13 +1208,13 @@ def tile_base_id(tile_index: int) -> int:
 
 
 # Litter-drawer fill. The panel's icon font has no emoji, so the shape is a
-# pre-rendered PNG (body, swirl, eyes, smile) served like the camera
-# thumbnails. Two copies share the silhouette: a grey one for the empty top,
-# and a brown one whose object is only as tall as the filled portion, with
-# `offset_y` shifting the bitmap up so the bottom of the pile stays put.
-# openHASP clips an `img` to its own box (zoom is what scales; w/h does not),
-# which is the reliable way to reveal a percentage without a second set of
-# shape objects. The severity needle already uses every id in TILE_ID_BUDGET,
+# pre-rendered PNG (body, swirl, eyes, smile) stored on the plate as
+# L:/d480_poop_<color>_<size>.png. The publisher uploads that file; the img
+# src is the local path. Two copies share the silhouette: a grey one for the
+# empty top, and a brown one whose object is only as tall as the filled
+# portion, with `offset_y` shifting the bitmap up so the bottom of the pile
+# stays put. openHASP clips an `img` to its own box (zoom is what scales;
+# w/h does not). The severity needle already uses every id in TILE_ID_BUDGET,
 # so this path stays at base..base+4 (title, card, grey, brown, percent).
 #
 # Background colors are the gauge severity colors. A tile with a severity
@@ -1230,7 +1230,6 @@ POOP_DEFAULT_RED_PCT = 75
 POOP_DEFAULT_YELLOW_PCT = 50
 POOP_IMAGE_MIN = 16
 POOP_IMAGE_MAX = 160
-POOP_IMAGE_REV = 1
 # Within the tile id budget: base title, base+1 card, then these.
 POOP_GREY_ID_OFFSET = 2
 POOP_BROWN_ID_OFFSET = 3
@@ -1308,20 +1307,38 @@ def poop_fill_window(poop_y: int, poop_size: int, pct: int) -> dict[str, int]:
     return {"hidden": 0, "y": poop_y + hidden_top, "h": fill, "offset_y": -hidden_top}
 
 
-def poop_image_url(hass: Any, color: str, size: int) -> str:
-    """Absolute URL the panel fetches once per layout. Value changes do not refetch."""
-    base = "http://localhost:8123"
-    if hass is not None:
-        try:
-            from homeassistant.helpers.network import get_url
+def _plate_files():
+    """plate_files, whether this module was imported as part of the package or flat."""
+    try:
+        from . import plate_files
+    except ImportError:
+        import plate_files
+    return plate_files
 
-            base = get_url(hass).rstrip("/")
-        except Exception:
-            pass
+
+def poop_local_src(color: str, size: int) -> str:
+    """`L:/d480_poop_<color>_<size>.png` for the bitmap the publisher uploads."""
     size = max(POOP_IMAGE_MIN, min(POOP_IMAGE_MAX, int(size)))
-    return (
-        f"{base}/api/dash480/poop.png?color={color}&size={size}&v={POOP_IMAGE_REV}"
-    )
+    return _plate_files().poop_local_src(color, size)
+
+
+def poop_assets_for_objects(objects: list[dict]) -> dict[str, bytes]:
+    """Filename -> PNG bytes for every poop `img` src in `objects`.
+
+    The same size is rendered once. These are the files to upload before the
+    jsonl that references them is published.
+    """
+    files = _plate_files()
+    assets: dict[str, bytes] = {}
+    for obj in objects:
+        parsed = files.parse_poop_src(obj.get("src"))
+        if parsed is None:
+            continue
+        color, size = parsed
+        name = files.poop_filename(color, size)
+        if name not in assets:
+            assets[name] = render_poop_png(color, size)
+    return assets
 
 
 def _hex_rgb(color: str) -> tuple[int, int, int]:
@@ -1558,8 +1575,8 @@ def _render_poop_gauge(
     grey_id = base + POOP_GREY_ID_OFFSET
     brown_id = base + POOP_BROWN_ID_OFFSET
     value_id = base + POOP_VALUE_ID_OFFSET
-    grey_src = poop_image_url(hass, "grey", placed.poop_size)
-    brown_src = poop_image_url(hass, "brown", placed.poop_size)
+    grey_src = poop_local_src("grey", placed.poop_size)
+    brown_src = poop_local_src("brown", placed.poop_size)
     out.objects.append({
         "page": page, "obj": "img", "id": grey_id,
         "x": placed.poop_x, "y": placed.poop_y,
