@@ -1,6 +1,7 @@
 """The Dash480 integration."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -12,7 +13,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback, ServiceCall
 from homeassistant.helpers.event import async_track_state_change_event
 import voluptuous as vol
-from aiohttp import web
+from aiohttp import ClientTimeout, web
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 import hashlib
 import io
 from PIL import Image
@@ -71,10 +73,10 @@ class Dash480CameraThumbnailView(HomeAssistantView):
 
 
 class Dash480PoopGaugeView(HomeAssistantView):
-    """Serve the litter-drawer pile PNG, unauthenticated so the panel can fetch it.
+    """Serve a litter-drawer pile PNG for inspection.
 
-    The bitmap depends only on color and size, not on the live percentage.
-    The panel clips the brown copy; MQTT moves that clip as the sensor changes.
+    The plate does not fetch this. Cloudflare blocks it, so the publisher
+    uploads the same bytes to the plate's LittleFS and the img src is L:/.
     """
 
     url = "/api/dash480/poop.png"
@@ -115,6 +117,7 @@ from .layout import (
     home_fallback_objects,
     option_page_allocator,
     page_background,
+    poop_assets_for_objects,
     render_poop_png,
     resolve_layout,
     resolve_palette,
@@ -125,6 +128,11 @@ from .layout import (
     weather_temperature_text,
 )
 from .pages_store import async_get_store
+from .plate_files import (
+    build_upload_request,
+    plate_ip_from_status,
+    sync_plate_files,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -414,6 +422,64 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         for obj in home_fallback_objects(prev_home, next_home, palette):
             await mqtt.async_publish(hass, f"hasp/{node_name}/command/jsonl", json.dumps(obj))
 
+    async def _plate_ip() -> str | None:
+        """IPv4 from the latest statusupdate, requesting one if we don't have it yet."""
+        stored = hass.data[DOMAIN][entry.entry_id].get("plate_ip")
+        if isinstance(stored, str) and stored:
+            return stored
+        try:
+            await mqtt.async_publish(hass, f"hasp/{node_name}/command/statusupdate", "")
+        except Exception as err:
+            _LOGGER.warning("Dash480: could not request a statusupdate from %s: %s", node_name, err)
+            return None
+        for _ in range(10):
+            await asyncio.sleep(0.25)
+            stored = hass.data[DOMAIN][entry.entry_id].get("plate_ip")
+            if isinstance(stored, str) and stored:
+                return stored
+        return None
+
+    async def _upload_poop_assets(objects: list[dict]) -> None:
+        """Upload pile bitmaps that this page references, before their img objects.
+
+        A missing plate address or a failed POST is logged and does not stop
+        the layout publish. Camera thumbnails stay on Home Assistant HTTP;
+        they change too often to park on the plate.
+        """
+        try:
+            assets = poop_assets_for_objects(objects)
+        except Exception as err:
+            _LOGGER.warning("Dash480: could not render poop images: %s", err)
+            return
+        if not assets:
+            return
+        ip = await _plate_ip()
+        if not ip:
+            _LOGGER.warning(
+                "Dash480: plate IP is unknown, so %s was not uploaded. "
+                "The poop gauge shows No data until a statusupdate arrives.",
+                ", ".join(sorted(assets)),
+            )
+            return
+        session = async_get_clientsession(hass)
+        timeout = ClientTimeout(total=8)
+
+        async def _get(url: str) -> bytes | None:
+            async with session.get(url, timeout=timeout) as resp:
+                if resp.status != 200:
+                    return None
+                return await resp.read()
+
+        async def _post(url: str, filename: str, data: bytes) -> bool:
+            content_type, body = build_upload_request(filename, data)
+            async with session.post(
+                url, data=body, headers={"Content-Type": content_type}, timeout=timeout,
+            ) as resp:
+                return 200 <= resp.status < 300
+
+        cache = hass.data[DOMAIN][entry.entry_id].setdefault("plate_file_hashes", {})
+        await sync_plate_files(_get, _post, ip, assets, cache, _LOGGER)
+
     async def _publish_page_num(
         p: int,
         source: str,
@@ -478,6 +544,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             render = render_page(p, page_layout, slot_defs, icon_overrides, hass.states.get, alloc_option_page, palette, hass=hass)
         else:
             render = render_tile_page(p, page_obj, hass.states.get, alloc_option_page, palette, hass=hass)
+
+        # The pile bitmaps have to be on LittleFS before the img objects are
+        # created, or openHASP draws its "No data" placeholder.
+        await _upload_poop_assets(render.objects)
 
         for obj in render.objects:
             await mqtt.async_publish(hass, f"hasp/{node_name}/command/jsonl", json.dumps(obj))
@@ -841,6 +911,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             data = json.loads(msg.payload)
         except Exception:
             data = None
+        if topic_tail == "statusupdate" and isinstance(data, dict):
+            ip = plate_ip_from_status(data)
+            if ip:
+                hass.data[DOMAIN][entry.entry_id]["plate_ip"] = ip
+            return
         if isinstance(data, dict):
             event = str(data.get("event", ""))
             val = data.get("val", -1)

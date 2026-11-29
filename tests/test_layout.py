@@ -953,8 +953,16 @@ class PoopGaugeTests(unittest.TestCase):
         images = [o for o in render.objects if o.get("obj") == "img"]
         self.assertEqual(len(images), 2)
         grey, brown = images
-        self.assertIn("color=grey", grey["src"])
-        self.assertIn("color=brown", brown["src"])
+        self.assertEqual(grey["src"], layout.poop_local_src("grey", grey["w"]))
+        self.assertEqual(brown["src"], layout.poop_local_src("brown", brown["w"]))
+        self.assertTrue(grey["src"].startswith("L:/d480_poop_grey_"))
+        self.assertLessEqual(len(grey["src"]) - len("L:/"), 31)
+        assets = layout.poop_assets_for_objects(render.objects)
+        self.assertEqual(set(assets), {
+            grey["src"].removeprefix("L:/"),
+            brown["src"].removeprefix("L:/"),
+        })
+        self.assertTrue(all(blob.startswith(b"\x89PNG") for blob in assets.values()))
         self.assertEqual(grey["auto_size"], 0)
         self.assertEqual(grey["zoom"], 256)
         self.assertEqual(brown["w"], grey["w"])

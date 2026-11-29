@@ -73,8 +73,8 @@ Renders battery level sensors with a large percentage readout (56pt, the largest
 - **Test status**: **Backend-tested** — `tests/test_layout.py` (`BatteryTileTests`).
 
 ## 12. Litter drawer poop gauge
-Draws a litter-drawer percentage as a pile: the bottom portion of a pre-rendered shape is brown and the rest is grey, and the tile background uses the gauge severity colors (red from 75 and yellow from 50 when the tile has no severity map). Selectable as a gauge style. Existing litter, poop, and waste tiles pick it up from their id, entity id, or friendly name; entity ids are not renamed.
-- **Entry points**: `layout.py` (`_render_poop_gauge`, `poop_gauge_live_updates`), `frontend/src/inspector.ts`, `frontend/src/preview-canvas.ts`.
+Draws a litter-drawer percentage as a pile: the bottom portion of a pre-rendered shape is brown and the rest is grey, and the tile background uses the gauge severity colors (red from 75 and yellow from 50 when the tile has no severity map). The PNGs are uploaded to the plate's LittleFS (`L:/d480_poop_….png`) at publish time; the plate does not fetch them from Home Assistant. Selectable as a gauge style. Existing litter, poop, and waste tiles pick it up from their id, entity id, or friendly name; entity ids are not renamed.
+- **Entry points**: `layout.py` (`_render_poop_gauge`, `poop_gauge_live_updates`), `plate_files.py` (`sync_plate_files`), `__init__.py` (`_upload_poop_assets`), `frontend/src/inspector.ts`, `frontend/src/preview-canvas.ts`.
 - **If it silently breaks**: Litter tiles fall back to an arc, the fill does not move when the sensor changes, or the card color stays neutral.
 - **Test status**: **Backend-tested** — `tests/test_layout.py` (`PoopGaugeTests`).
 
