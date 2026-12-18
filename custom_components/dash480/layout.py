@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -877,6 +878,17 @@ BATTERY_PCT_FONT = 56
 # hhea line box is (1900+500)/2048*56 ≈ 65.6px; Windows metrics are ≈ 67.2px.
 # 68px covers both so the glyphs are not clipped.
 BATTERY_PCT_LINE_H = 68
+# Title above the percentage. Other tiles stay at 18pt in a 24px box (y+6).
+# 22 is one step up from that 18 — the same 4pt step as 16→20 — and is already
+# used for the color swatches, so it is a size this panel's Roboto Condensed
+# face actually draws. Windows line box ≈ 22 * 67.2/56 ≈ 26.4px; 28 covers it
+# the same way BATTERY_PCT_LINE_H covers 56pt. The top inset shrinks from 6px
+# to 4px so the taller line, the 56pt readout, and the icon still fit a
+# 120px-tall cell without overlapping.
+BATTERY_LABEL_FONT = 22
+BATTERY_LABEL_LINE_H = 28
+BATTERY_LABEL_TOP = 4
+BATTERY_LABEL_GAP = 2
 # Small level icon under the number. The live MQTT updater scales the inner
 # bar to BATTERY_BAR_MAX_W, which is the body width minus a 2px inset on
 # each side — that has to match the rectangle emitted below.
@@ -908,6 +920,29 @@ def battery_fill_width(pct: int) -> int:
     return int((clamped / 100) * BATTERY_BAR_MAX_W)
 
 
+# A trailing word, not a substring: "Frame 1 Battery" and "Frame Battery Level"
+# lose the suffix, "MyBattery" and "Battery Lamp" do not. Case-insensitive.
+_BATTERY_LABEL_SUFFIX = re.compile(r"\s+battery(?:\s+level)?\s*$", re.IGNORECASE)
+
+
+def battery_display_label(label: str) -> str:
+    """Tile title with a trailing 'Battery' or 'Battery Level' removed.
+
+    'Frame 1 Battery' → 'Frame 1', 'Fireplace Frame Battery' → 'Fireplace Frame'.
+    A name that is only that suffix ('Battery', 'battery', 'Battery Level') is
+    kept, so the tile never gets an empty label. Callers still fall back to
+    the entity id when the state has no friendly name; this function does not
+    rewrite that id (no spaced 'Battery' suffix to drop). Long names still
+    ellipsize via the label's existing `mode: dots`.
+    """
+    if not label:
+        return label
+    stripped = _BATTERY_LABEL_SUFFIX.sub("", label).strip()
+    if stripped:
+        return stripped
+    return label.strip() or label
+
+
 def _append_battery_objects(
     out: "PageRender",
     page: int,
@@ -919,16 +954,26 @@ def _append_battery_objects(
     ent: str,
     pct: int,
     palette: dict,
+    label: str,
 ) -> None:
     """Percentage as the dominant label, with a small battery icon under it.
 
-    The caller has already drawn the tile background and the title (at y+6,
-    24px tall). The stack is centered in the space under that title and kept
-    inside the tile rect.
+    The caller has already drawn the tile background and the shared 18pt
+    title. This restyles that title (larger font, trailing 'Battery' removed)
+    and centers the percentage + icon in the space under it, inside the tile.
     """
+    title = battery_display_label(label)
+    for obj in out.objects:
+        if obj.get("page") == page and obj.get("id") == base and obj.get("obj") == "label":
+            obj["text"] = title
+            obj["text_font"] = BATTERY_LABEL_FONT
+            obj["y"] = y + BATTERY_LABEL_TOP
+            obj["h"] = BATTERY_LABEL_LINE_H
+            break
+
     label_x = x + 4
     label_w = max(1, w - 8)
-    content_top = y + 30
+    content_top = y + BATTERY_LABEL_TOP + BATTERY_LABEL_LINE_H + BATTERY_LABEL_GAP
     content_bottom = y + h - 4
     icon_gap = 2
     stack_h = BATTERY_PCT_LINE_H + icon_gap + BATTERY_BODY_H
@@ -1060,7 +1105,7 @@ def _dispatch_entity_content(
         except (ValueError, TypeError):
             pct = 50
         pct = max(0, min(100, pct))
-        _append_battery_objects(out, page, base, x, y, w, h, ent, pct, palette)
+        _append_battery_objects(out, page, base, x, y, w, h, ent, pct, palette, label)
         return
 
     if domain in ("switch", "light", "fan"):

@@ -14,6 +14,14 @@ const GAUGE_SWEEP = 270;
 // which is 225° clockwise from 12 o'clock.
 const GAUGE_CSS_FROM = 225;
 
+// Same rule as layout.battery_display_label: drop a trailing "Battery" or
+// "Battery Level", but never leave the tile with an empty title.
+function batteryDisplayLabel(name: string): string {
+  if (!name) return name;
+  const stripped = name.replace(/\s+battery(?:\s+level)?\s*$/i, "").trim();
+  return stripped || name.trim() || name;
+}
+
 interface SeverityBand {
   color: string;
   start: number;
@@ -304,7 +312,14 @@ export class Dash480PreviewCanvas extends LitElement {
     const isGauge = tile.type === "gauge";
     const isWeather = tile.type === "weather";
     const isCamera = tile.entity_id?.startsWith("camera.");
-    const isBattery = tile.entity_id?.toLowerCase().includes("battery") || t.friendly_name?.toLowerCase().includes("battery");
+    const isBattery =
+      tile.entity_id?.toLowerCase().includes("battery") ||
+      t.friendly_name?.toLowerCase().includes("battery") ||
+      t.attributes?.["device_class"] === "battery";
+    // Gauges, weather, and cameras keep their own title. Battery wins over a
+    // clock the same way the branch below does.
+    const batteryTile = isBattery && !isGauge && !isWeather && !isCamera;
+    const tileLabel = batteryTile ? batteryDisplayLabel(t.friendly_name) : t.friendly_name;
     const isClock = tile.type === "clock";
     let pct = 0;
     let gaugeBands: SeverityBand[] = [];
@@ -353,7 +368,7 @@ export class Dash480PreviewCanvas extends LitElement {
         ${missingEntity
           ? html`<div class="tile-missing-label">No entity —<br />select one</div>`
           : html`
-              <div class="tile-label">${t.friendly_name}</div>
+              <div class="tile-label ${batteryTile ? "battery-label" : ""}">${tileLabel}</div>
               ${isGauge
                 ? isPoop
                   ? html`
@@ -520,6 +535,12 @@ export class Dash480PreviewCanvas extends LitElement {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    /* Device title is 22pt (was 18). 13px is that same step on the 11px mock,
+       and the line box stays inside the 18px the percentage block reserves. */
+    .tile-label.battery-label {
+      font-size: 13px;
+      line-height: 16px;
     }
     .tile-state {
       font-size: 14px;

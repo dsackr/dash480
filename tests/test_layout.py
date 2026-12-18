@@ -235,8 +235,8 @@ class BatteryTileTests(unittest.TestCase):
 
     def setUp(self):
         self.states = {
-            "sensor.frame_1_battery": fake_state("26", friendly_name="Frame 1", device_class="battery"),
-            "sensor.frame_2_battery": fake_state("100", friendly_name="Frame 2", device_class="battery"),
+            "sensor.frame_1_battery": fake_state("26", friendly_name="Frame 1 Battery", device_class="battery"),
+            "sensor.frame_2_battery": fake_state("100", friendly_name="Frame 2 Battery", device_class="battery"),
             "sensor.temp": fake_state("72", friendly_name="Temp"),
         }
 
@@ -295,10 +295,24 @@ class BatteryTileTests(unittest.TestCase):
         self.assertGreaterEqual(label["y"], tile["y"])
         self.assertLessEqual(label["y"] + label["h"], tile["y"] + tile["h"])
 
-        # Title stays the small label above the number.
+        # Title drops the trailing "Battery" and sits one font step above the
+        # number (18 → 22) without crossing into the percentage or the card.
         title = next(o for o in render.objects if o.get("text") == "Frame 1")
-        self.assertEqual(title["text_font"], 18)
+        self.assertEqual(title["text_font"], layout.BATTERY_LABEL_FONT)
+        self.assertEqual(layout.BATTERY_LABEL_FONT, 22)
+        self.assertEqual(title["h"], layout.BATTERY_LABEL_LINE_H)
+        self.assertEqual(title["y"], tile["y"] + layout.BATTERY_LABEL_TOP)
+        self.assertEqual(title["mode"], "dots")
+        self.assertGreaterEqual(title["h"], 27)  # 22pt Windows line box is ~26.4px
+        self.assertGreaterEqual(title["y"], tile["y"])
+        self.assertLessEqual(title["x"] + title["w"], tile["x"] + tile["w"])
+        self.assertGreaterEqual(label["y"], title["y"] + title["h"] + layout.BATTERY_LABEL_GAP)
         self.assertLess(title["y"] + title["h"], label["y"])
+
+        # A plain sensor beside the batteries keeps the shared 18pt title.
+        temp_title = next(o for o in render.objects if o.get("text") == "Temp")
+        self.assertEqual(temp_title["text_font"], 18)
+        self.assertEqual(temp_title["h"], 24)
 
         # Icon is under the number, still inside the card, and the live-update
         # ids are the percentage label and the inner bar.
@@ -332,7 +346,7 @@ class BatteryTileTests(unittest.TestCase):
         self.assertNotIn("sensor.temp", render.battery_map)
 
     def test_low_battery_stays_red_and_unavailable_falls_back(self):
-        self.states["sensor.frame_1_battery"] = fake_state("9", friendly_name="Frame 1", device_class="battery")
+        self.states["sensor.frame_1_battery"] = fake_state("9", friendly_name="Frame 1 Battery", device_class="battery")
         render = self._render([("s1", "sensor.frame_1_battery")])
         bar = next(o for o in render.objects if o.get("id") == 14)
         self.assertEqual(bar["bg_color"], "#EF4444")
@@ -377,6 +391,8 @@ class BatteryTileTests(unittest.TestCase):
         label = self._pct_label(render, "100%")
         self.assertEqual(label["text_font"], 56)
         self.assertEqual(label["align"], "center")
+        title = next(o for o in render.objects if o.get("text") == "Frame 2")
+        self.assertEqual(title["text_font"], layout.BATTERY_LABEL_FONT)
         tile = next(o for o in render.objects if o.get("obj") == "obj" and o.get("radius") == 14)
         for obj in render.objects:
             if obj.get("id") in (label["id"], label["id"] - 1, label["id"] - 2, label["id"] - 3):
@@ -385,6 +401,61 @@ class BatteryTileTests(unittest.TestCase):
                 self.assertLessEqual(obj["x"] + obj["w"], tile["x"] + tile["w"])
                 self.assertLessEqual(obj["y"] + obj["h"], tile["y"] + tile["h"])
         self.assertIn("sensor.frame_2_battery", render.battery_map)
+        self.assertGreaterEqual(title["y"], tile["y"])
+        self.assertLess(title["y"] + title["h"], label["y"])
+        self.assertLessEqual(title["y"] + title["h"], tile["y"] + tile["h"])
+
+    def test_display_label_strips_trailing_battery_only(self):
+        cases = {
+            "Frame 1 Battery": "Frame 1",
+            "Fireplace Frame Battery": "Fireplace Frame",
+            "Stephanie's Frame Battery": "Stephanie's Frame",
+            "frame 1 battery": "frame 1",
+            "FRAME 1 BATTERY": "FRAME 1",
+            "Frame 1 Battery Level": "Frame 1",
+            "Fireplace Frame battery level": "Fireplace Frame",
+            "  Frame 1 Battery  ": "Frame 1",
+            "Battery Level": "Battery Level",
+            "battery level": "battery level",
+            "Battery": "Battery",
+            "battery": "battery",
+            "  Battery  ": "Battery",
+            "  Battery Level  ": "Battery Level",
+            "MyBattery": "MyBattery",
+            "Battery Lamp": "Battery Lamp",
+            "Kitchen Battery Sensor": "Kitchen Battery Sensor",
+            "sensor.frame_1_battery": "sensor.frame_1_battery",
+            "": "",
+        }
+        for raw, expected in cases.items():
+            self.assertEqual(layout.battery_display_label(raw), expected, raw)
+            if raw.strip():
+                self.assertTrue(layout.battery_display_label(raw), raw)
+
+    def test_battery_only_name_stays_on_the_tile(self):
+        # Stripping would leave an empty string; the tile keeps the name.
+        for name in ("Battery", "battery", "Battery Level"):
+            self.states["sensor.only_battery"] = fake_state("40", friendly_name=name, device_class="battery")
+            render = self._render([("s1", "sensor.only_battery")])
+            title = next(o for o in render.objects if o.get("id") == 10 and o.get("obj") == "label")
+            self.assertEqual(title["text"], name)
+            self.assertTrue(title["text"])
+            self.assertEqual(title["text_font"], layout.BATTERY_LABEL_FONT)
+            self.assertEqual(title["mode"], "dots")
+
+    def test_missing_friendly_name_keeps_the_entity_id(self):
+        self.states["sensor.frame_1_battery"] = fake_state("26", device_class="battery")
+        render = self._render([("s1", "sensor.frame_1_battery")])
+        title = next(o for o in render.objects if o.get("id") == 10 and o.get("obj") == "label")
+        self.assertEqual(title["text"], "sensor.frame_1_battery")
+        self.assertEqual(title["text_font"], layout.BATTERY_LABEL_FONT)
+
+    def test_non_battery_tile_keeps_a_trailing_battery_word_and_18pt(self):
+        self.states["switch.hall_battery"] = fake_state("on", friendly_name="Hall Battery")
+        render = self._render([("s1", "switch.hall_battery")])
+        title = next(o for o in render.objects if o.get("obj") == "label" and o.get("text") == "Hall Battery")
+        self.assertEqual(title["text_font"], 18)
+        self.assertEqual(title["h"], 24)
 
 
 class OptionPageTests(unittest.TestCase):
